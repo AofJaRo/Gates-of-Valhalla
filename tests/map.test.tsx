@@ -2,7 +2,8 @@ import type { AgentInfo, TurnStepChunk } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
 import { landOf } from '../hooks/art/land'
-import { type Place, ROW, gather, lineUp, mapFor, placeOf, seatsOf, thoughtsOf } from '../hooks/map'
+import { FEET } from '../hooks/figure'
+import { type Place, ROW, gather, isBeside, lineUp, mapFor, placeOf, seatsOf, thoughtsOf } from '../hooks/map'
 import { LANGUAGES, WORDS } from '../hooks/words'
 import { endTool, endTurn, startTool, startTurn } from '../hooks/office'
 
@@ -100,6 +101,23 @@ test('on a panel of any width no two cats share a seat and none leaves the map',
             Math.abs(other.y - one.y) < ROW - 1,
         ),
       ).toBe(false)
+    }
+  }
+})
+
+test('cats in a row stand alternately further back and further forward, one alone in the middle', async () => {
+  for (const columns of [36, 82]) {
+    for (const spot of Object.values(mapFor(columns).map.spots)) {
+      const [alone] = seatsOf(spot, 1)
+      expect(alone!.x).toBe(spot.x)
+      const seats = seatsOf(spot, spot.perRow)
+
+      for (const [at, one] of seats.slice(1).entries()) {
+        expect(isBeside(one, seats[at]!)).toBe(true)
+        expect(Math.sign(one.y - seats[at]!.y)).toBe(at % 2 === 0 ? 1 : -1)
+        // The land is seen from far above: a step aside is a smaller step up or down.
+        expect(Math.abs(one.y - seats[at]!.y)).toBeLessThan(spot.pitch * 0.577)
+      }
     }
   }
 })
@@ -207,7 +225,7 @@ test('thoughts over one island never overlap, and none leaves the map', async ()
           expect(Math.abs(seats[at]!.x - x)).toBeLessThan(width / 2)
 
           const next = thoughts[at + 1]
-          if (next && seats[at + 1]!.y === seats[at]!.y) {
+          if (next && isBeside(seats[at + 1]!, seats[at]!)) {
             expect(next.x - x).toBeGreaterThanOrEqual((width + next.width) / 2)
           }
         }
@@ -413,6 +431,24 @@ test('a name and its coin end above the board of the island', async () => {
       const feet = Math.max(...seatsOf(spot, 99).map(({ y }) => y)) * scale
       // Plates of 24 and 20 pixels, a little under the feet; the board is 28 units tall.
       expect(feet + 6 + (spot === map.spots.meadow ? 24 : 44)).toBeLessThanOrEqual((spot.sign - 14) * scale)
+    }
+  }
+})
+
+test('a thought hangs clear of the board of the island above', async () => {
+  for (const columns of [36, 40, 47, 65, 68, 72, 82, 85, 90, 95]) {
+    const { map, scale } = mapFor(columns)
+    const { library, forge, hall, arena, harbour } = map.spots
+    const size = Math.min(1.1, Math.max(0.85, scale))
+    // A thought of three lines is 64 pixels tall, one of two 46, over puffs of 12.
+    const tall = 12 + (map.name === 'wide' && scale >= 1.08 ? 64 : 46)
+    const pairs = [[arena, library], [harbour, forge], ...(map.name === 'narrow' ? [[library, hall]] : [])]
+
+    for (const [below, above] of pairs) {
+      const back = Math.min(...seatsOf(below!, 2).map(({ y }) => y))
+      const top = back * scale - FEET * size + 2 - tall
+      // The lettering ends 12 pixels under the board's middle, the last few of them empty.
+      expect(top).toBeGreaterThanOrEqual(above!.sign * scale + 8)
     }
   }
 })

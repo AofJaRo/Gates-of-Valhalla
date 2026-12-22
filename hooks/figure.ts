@@ -5,8 +5,11 @@ import { lettersOf } from './lettering'
 import type { Pose } from './office'
 import { type Point, type Walk, milesOf } from './walk'
 
-/** One cat from ears to feet in every pose, and its walk, four steps side by side. */
-export type Figure = Record<Painted | 'walk', string>
+/**
+ * One cat from ears to feet in every pose, and its walk, four steps side by
+ * side: towards the one who looks, and away. Both go to the right.
+ */
+export type Figure = Record<Painted | 'walk' | 'away', string>
 
 /** A standing cat, in its own units: the feet are at the middle of `FEET`. */
 export const FIGURE = { width: 76, height: 87 }
@@ -27,6 +30,10 @@ const webp = (data: string): string => `data:image/webp;base64,${data}`
 /** For a cat not yet painted whole: its face in a ring, standing where its feet would. */
 const faceOf = ({ sheet, coat }: Cat, picture: Painted, move: string): string =>
   `<clipPath id="f"><circle cx="38" cy="50" r="27"/></clipPath><g clip-path="url(#f)"><g transform="translate(-1.600 20.500) scale(.6)"><image class="${move}" width="132" height="98" preserveAspectRatio="xMidYMid slice" href="${webp(sheet[picture])}"/></g></g><circle cx="38" cy="50" r="27" fill="none" stroke="${coat}" stroke-width="3"/>`
+
+/** What a cat casts on the ground: the sun is at its right, behind the one who looks. */
+const SHADE =
+  '<g fill="#1D2440"><ellipse cx="-9" cy="-1" rx="25" ry="5" transform="rotate(-9)" opacity=".2"/><ellipse rx="19" ry="4" opacity=".3"/></g>'
 
 const tintOf = (hue: number | undefined) => ({
   dye: hue === undefined ? '' : dyeOf(hue),
@@ -60,9 +67,25 @@ export const figureOf = (
     : faceOf(one, picture, move)
   const ring = isPicked
     ? `<ellipse cx="38" cy="${FEET - 2}" rx="27" ry="6.500" fill="${tone}" fill-opacity=".45" stroke="#fff" stroke-width="2"/>`
-    : `<ellipse cx="38" cy="${FEET - 2}" rx="22" ry="4.500" fill="#1D2440" opacity=".3"/>`
+    : `<g transform="translate(38 ${FEET - 2})">${SHADE}</g>`
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}"><style>${STYLE}</style>${dye}${ring}<g${tint}>${body}</g><g transform="translate(-19 ${pose === 'idle' ? 24 : 0}) scale(.72)"><clipPath id="c"><rect x="60" y="-20" width="90" height="140"/></clipPath><g clip-path="url(#c)">${heldOf(pose, gear)}</g></g>${count > 1 ? countOf(count) : ''}</svg>`
+}
+
+/** So much higher for each unit across, and a cat is seen from behind. */
+const UPHILL = 0.2
+
+/** How a cat is seen on each stretch of its way. */
+const looksOf = (way: Point[]): { isLeft: boolean; isAway: boolean }[] => {
+  const goes = way.slice(1).map((to, at) => ({ x: to.x - way[at]!.x, y: to.y - way[at]!.y }))
+  // Straight up or down it looks as it did before, or as it will.
+  let isLeft = (goes.find(({ x }) => Math.abs(x) >= 1)?.x ?? 1) < 0
+
+  return goes.map(({ x, y }) => {
+    isLeft = Math.abs(x) < 1 ? isLeft : x < 0
+
+    return { isLeft, isAway: y < -UPHILL * Math.abs(x) }
+  })
 }
 
 /** Over the head of a cat on its way, for a line of words. */
@@ -100,15 +123,27 @@ export const walkerOf = (
   const shareOf = (at: number): string =>
     `${((miles[at]! / (miles.at(-1)! || 1)) * 100).toFixed(1)}%`
   const go = way.map((one, at) => `${shareOf(at)}{${step(one)}}`).join('')
-  // Painted walking to the right, it is turned about for each stretch to the left.
-  const look = way
-    .slice(1)
-    .map((one, at) => `${shareOf(at)}{transform:scaleX(${one.x < way[at]!.x ? -1 : 1})}`)
-    .join('')
   const pace = `${walk.lasts}ms linear ${-Math.max(0, Math.round(gone))}ms both`
-  // A face stays the right way round; whole cats look where they go.
+  // Whole cats look where they go: what changes from stretch to stretch holds
+  // until the next, and at the end stays as it is.
+  const looks = looksOf(way)
+  const held = (name: string, stateOf: (look: (typeof looks)[number]) => string): string => {
+    const states = looks.map(stateOf)
+    const last = states.at(-1)!
+
+    return `@keyframes ${name}{${states.map((state, at) => `${shareOf(at)}{${state}}`).join('')}100%{${last}}}.${name}{${last};animation:${name} ${pace};animation-timing-function:step-end}`
+  }
+  const strips = (['fore', 'back'] as const).filter(side =>
+    looks.some(({ isAway }) => isAway === (side === 'back')),
+  )
+  const turns =
+    held('look', ({ isLeft }) => `transform:scaleX(${isLeft ? -1 : 1})`) +
+    strips
+      .map(side => held(side, ({ isAway }) => `opacity:${isAway === (side === 'back') ? 1 : 0}`))
+      .join('')
+  // A face stays the right way round.
   const body = figure
-    ? `<g class="look"><svg x="-38" y="${TOP - FEET}" width="${SPRITE.width}" height="${SPRITE.height}"><g${tint}><image class="stride" width="${SPRITE.width * 4}" height="${SPRITE.height}" href="${webp(figure.walk)}"/></g></svg></g>`
+    ? `<g class="look"><svg x="-38" y="${TOP - FEET}" width="${SPRITE.width}" height="${SPRITE.height}"><g${tint}>${strips.map(side => `<g class="${side}"><image class="stride" width="${SPRITE.width * 4}" height="${SPRITE.height}" href="${webp(figure[side === 'back' ? 'away' : 'walk'])}"/></g>`).join('')}</g></svg></g>`
     : `<g transform="translate(-38 ${-FEET})">${faceOf(one, 'done', '')}</g>`
 
   return {
@@ -116,6 +151,6 @@ export const walkerOf = (
     y,
     width,
     height,
-    source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width.toFixed(1)} ${height.toFixed(1)}"><style>${WALK_STYLE}@keyframes go{${go}}@keyframes look{${look}}.go{${step(way.at(-1)!)};animation:go ${pace}}.look{animation:look ${pace};animation-timing-function:step-end}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>${dye}<g class="go"><g transform="scale(${size.toFixed(3)})"><ellipse cy="-1" rx="20" ry="4.500" fill="#1D2440" opacity=".3"/><g class="tread">${body}</g>${line(18, name)}${line(-FEET - 1, errand)}</g></g></svg>`,
+    source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width.toFixed(1)} ${height.toFixed(1)}"><style>${WALK_STYLE}@keyframes go{${go}}.go{${step(way.at(-1)!)};animation:go ${pace}}${turns}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>${dye}<g class="go"><g transform="scale(${size.toFixed(3)})">${SHADE}<g class="tread">${body}</g>${line(18, name)}${line(-FEET - 1, errand)}</g></g></svg>`,
   }
 }

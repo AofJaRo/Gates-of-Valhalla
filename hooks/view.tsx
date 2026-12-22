@@ -6,7 +6,7 @@ import { colorOf, sceneOf } from './cast'
 import { ANTIGRAVITY, catOf, tradeOf } from './cats'
 import { colorOfGear, iconOf } from './gear'
 import { FEET, FIGURE, figureOf, walkerOf } from './figure'
-import { type Place, type Realm, gather, lineUp, mapFor, placeOf, seatsOf, thoughtsOf } from './map'
+import { type Place, type Realm, gather, isBeside, lineUp, mapFor, placeOf, seatsOf, thoughtsOf } from './map'
 import {
   type Pose,
   gearInHand,
@@ -1017,12 +1017,18 @@ export const drawOffice = (
             return thinkers.flatMap(({ key, at, thought, alarm, tone }, one) => {
               const { x, width: wide } = clouds[one]!
               const head = at.y * scale - FEET * size + 2
+              // Over the ears of the one furthest back, so that none hangs in another's face.
+              const over =
+                Math.min(...seated.filter(other => isBeside(other.at, at)).map(other => other.at.y)) *
+                  scale -
+                FEET * size +
+                2
 
               return [
                 hang(
                   `thought-${key}`,
                   x / land.width,
-                  Math.max(0, head - PUFFS.height - THOUGHT[lines]),
+                  Math.max(0, over - PUFFS.height - THOUGHT[lines]),
                   cloud(thought, alarm, wide * scale, lines),
                 ),
                 hang(
@@ -1039,6 +1045,8 @@ export const drawOffice = (
           {standing.flatMap(({ place, left, seated }) => [
             ...seated
               .filter(({ key }) => standers[key]?.walk === undefined)
+              // Those in front hide a little of those behind.
+              .toSorted((one, other) => one.at.y - other.at.y)
               .map(({ key, at, drawn }) =>
                 hang(
                   `seat-${key}`,
@@ -1051,7 +1059,7 @@ export const drawOffice = (
               hang(
                 `more-${place}`,
                 land.spots[place].x / land.width,
-                seated.at(-1)!.at.y * scale + (place !== 'meadow' ? 42 : land.name === 'wide' ? 28 : 24),
+                Math.max(...seated.map(({ at }) => at.y)) * scale + (place !== 'meadow' ? 42 : land.name === 'wide' ? 28 : 24),
                 plate(words.andMore(left), LINE),
               ),
           ])}

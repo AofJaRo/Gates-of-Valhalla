@@ -171,6 +171,36 @@ test('the picture of a walk holds the whole way and picks up where it was', asyn
   }
 })
 
+test('a cat looks where it goes: turned to the left, and from behind on the way up', async () => {
+  const at = (x: number, y: number) => ({ x, y })
+  const drawn = (...way: { x: number; y: number }[]) =>
+    walkerOf('Explore', 'a', { way, lasts: 1000 }, 1, 0).source
+  const strips = (source: string) => source.match(/class="stride"/g)!.length
+  const framesOf = (source: string, name: string) =>
+    source.match(new RegExp(`@keyframes ${name}\\{((?:[\\d.]+%\\{[^}]*\\})*)\\}`))?.[1]
+
+  // Down to the right, up to the right, up to the left, straight up.
+  const all = drawn(at(0, 100), at(100, 200), at(200, 100), at(100, 0), at(100, -141.4))
+  expect(strips(all)).toBe(2)
+  expect(framesOf(all, 'look')).toBe(
+    '0.0%{transform:scaleX(1)}25.0%{transform:scaleX(1)}50.0%{transform:scaleX(-1)}75.0%{transform:scaleX(-1)}100%{transform:scaleX(-1)}',
+  )
+  expect(framesOf(all, 'fore')).toBe(
+    '0.0%{opacity:1}25.0%{opacity:0}50.0%{opacity:0}75.0%{opacity:0}100%{opacity:0}',
+  )
+  expect(framesOf(all, 'back')).toBe(
+    '0.0%{opacity:0}25.0%{opacity:1}50.0%{opacity:1}75.0%{opacity:1}100%{opacity:1}',
+  )
+
+  // One that never goes up, or does nothing else, needs one strip only.
+  expect(strips(drawn(at(0, 0), at(100, 50)))).toBe(1)
+  expect(strips(drawn(at(0, 50), at(100, 0)))).toBe(1)
+  expect(drawn(at(0, 50), at(100, 0))).not.toBe(drawn(at(0, 0), at(100, 50)))
+  // A step aside in its row is no way up; one that goes straight up looks to where it goes next.
+  expect(framesOf(drawn(at(0, 9), at(68, 0)), 'fore')).toBe('0.0%{opacity:1}100%{opacity:1}')
+  expect(framesOf(drawn(at(50, 100), at(50, 0), at(0, 0)), 'look')).toStartWith('0.0%{transform:scaleX(-1)}')
+})
+
 const SCOUT: AgentInfo = {
   id: 'a1',
   description: 'find the config',

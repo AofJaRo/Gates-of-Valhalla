@@ -59,48 +59,49 @@ export type Realm = {
   bridges: Bridge[]
 }
 
+// The land is seen from the south, from high above: a square island looks like a
+// diamond, 0.577 as high as it is wide, and most bridges run along its sides.
+
 const WIDE: Realm = {
   name: 'wide',
   width: 640,
-  height: 718,
+  height: 760,
   spots: {
-    hall: { x: 320, y: 140, sign: 250, board: 124, perRow: 3, rows: 1, pitch: 72 },
-    library: { x: 98, y: 132, sign: 236, board: 134, perRow: 3, rows: 1, pitch: 68 },
-    forge: { x: 542, y: 132, sign: 236, board: 134, perRow: 3, rows: 1, pitch: 68 },
-    arena: { x: 98, y: 384, sign: 484, board: 134, perRow: 3, rows: 1, pitch: 68 },
-    harbour: { x: 542, y: 384, sign: 484, board: 134, perRow: 3, rows: 1, pitch: 68 },
-    meadow: { x: 320, y: 556, sign: 664, board: 124, perRow: 6, rows: 1, pitch: 68 },
+    hall: { x: 320, y: 279, sign: 385, board: 124, perRow: 3, rows: 1, pitch: 68 },
+    library: { x: 118, y: 146, sign: 252, board: 134, perRow: 3, rows: 1, pitch: 68 },
+    forge: { x: 522, y: 146, sign: 252, board: 134, perRow: 3, rows: 1, pitch: 68 },
+    arena: { x: 118, y: 412, sign: 518, board: 134, perRow: 3, rows: 1, pitch: 68 },
+    harbour: { x: 522, y: 412, sign: 518, board: 134, perRow: 3, rows: 1, pitch: 68 },
+    meadow: { x: 320, y: 604, sign: 718, board: 124, perRow: 6, rows: 1, pitch: 68 },
   },
   bridges: [
-    [{ place: 'hall', x: 240, y: 146 }, { place: 'library', x: 172, y: 146 }],
-    [{ place: 'hall', x: 400, y: 146 }, { place: 'forge', x: 468, y: 146 }],
-    [{ place: 'hall', x: 266, y: 170 }, { place: 'arena', x: 172, y: 377 }],
-    [{ place: 'hall', x: 374, y: 170 }, { place: 'harbour', x: 468, y: 377 }],
-    [{ place: 'arena', x: 164, y: 423 }, { place: 'meadow', x: 214, y: 522 }],
-    [{ place: 'harbour', x: 476, y: 423 }, { place: 'meadow', x: 426, y: 522 }],
+    [{ place: 'library', x: 174, y: 179 }, { place: 'hall', x: 264, y: 246 }],
+    [{ place: 'forge', x: 466, y: 179 }, { place: 'hall', x: 376, y: 246 }],
+    [{ place: 'hall', x: 264, y: 312 }, { place: 'arena', x: 174, y: 379 }],
+    [{ place: 'hall', x: 376, y: 312 }, { place: 'harbour', x: 466, y: 379 }],
+    [{ place: 'arena', x: 172, y: 452 }, { place: 'meadow', x: 242, y: 497 }],
+    [{ place: 'harbour', x: 468, y: 452 }, { place: 'meadow', x: 398, y: 497 }],
   ],
 }
 
 const NARROW: Realm = {
   name: 'narrow',
   width: 320,
-  height: 1092,
+  height: 1204,
   spots: {
     hall: { x: 160, y: 130, sign: 236, board: 118, perRow: 3, rows: 1, pitch: 76 },
-    library: { x: 80, y: 378, sign: 484, board: 88, perRow: 2, rows: 1, pitch: 68 },
-    forge: { x: 240, y: 378, sign: 484, board: 88, perRow: 2, rows: 1, pitch: 68 },
-    arena: { x: 80, y: 626, sign: 732, board: 88, perRow: 2, rows: 1, pitch: 68 },
-    harbour: { x: 240, y: 626, sign: 732, board: 88, perRow: 2, rows: 1, pitch: 68 },
-    meadow: { x: 160, y: 910, sign: 1062, board: 100, perRow: 3, rows: 2, pitch: 90 },
+    library: { x: 80, y: 392, sign: 498, board: 88, perRow: 2, rows: 1, pitch: 68 },
+    forge: { x: 240, y: 484, sign: 590, board: 88, perRow: 2, rows: 1, pitch: 68 },
+    arena: { x: 80, y: 644, sign: 750, board: 88, perRow: 2, rows: 1, pitch: 68 },
+    harbour: { x: 240, y: 736, sign: 842, board: 88, perRow: 2, rows: 1, pitch: 68 },
+    meadow: { x: 160, y: 1020, sign: 1172, board: 100, perRow: 3, rows: 2, pitch: 90 },
   },
   bridges: [
-    [{ place: 'hall', x: 102, y: 148 }, { place: 'library', x: 122, y: 358 }],
-    [{ place: 'hall', x: 218, y: 148 }, { place: 'forge', x: 198, y: 358 }],
-    [{ place: 'library', x: 138, y: 386 }, { place: 'forge', x: 182, y: 386 }],
-    [{ place: 'library', x: 132, y: 410 }, { place: 'arena', x: 138, y: 608 }],
-    [{ place: 'forge', x: 188, y: 410 }, { place: 'harbour', x: 182, y: 608 }],
-    [{ place: 'arena', x: 124, y: 662 }, { place: 'meadow', x: 130, y: 847 }],
-    [{ place: 'harbour', x: 196, y: 662 }, { place: 'meadow', x: 190, y: 847 }],
+    [{ place: 'hall', x: 118, y: 164 }, { place: 'library', x: 124, y: 376 }],
+    [{ place: 'library', x: 118, y: 414 }, { place: 'forge', x: 202, y: 462 }],
+    [{ place: 'forge', x: 198, y: 506 }, { place: 'arena', x: 122, y: 622 }],
+    [{ place: 'arena', x: 118, y: 666 }, { place: 'harbour', x: 202, y: 714 }],
+    [{ place: 'harbour', x: 192, y: 760 }, { place: 'meadow', x: 192, y: 926 }],
   ],
 }
 
@@ -108,6 +109,8 @@ const NARROW: Realm = {
 export const ROW = 118
 /** How far under the middle of its island a cat has its feet. */
 const FEET_UNDER = 18
+/** How far every other cat of a row stands back, and those between them forward. */
+const STAGGER = 9
 
 /** Under this many pixels the islands stand two abreast, not three. */
 const WIDE_FROM = 520
@@ -151,6 +154,10 @@ export const gather = <T>(cats: T[], { perRow, rows }: Spot, kindOf: (cat: T) =>
   return herds
 }
 
+/** Two seats of one row, though one stands a little further back. */
+export const isBeside = (one: { y: number }, other: { y: number }): boolean =>
+  Math.abs(one.y - other.y) < ROW / 2
+
 /** Where each cat has its feet on an island with so many. */
 export const seatsOf = (
   { x, y, perRow, rows, pitch }: Spot,
@@ -162,10 +169,11 @@ export const seatsOf = (
   return Array.from({ length: seated }, (_, at) => {
     const row = Math.floor(at / perRow)
     const inRow = Math.min(perRow, seated - row * perRow)
+    const lean = inRow === 1 ? 0 : (at % perRow) % 2 === 0 ? -STAGGER : STAGGER
 
     return {
       x: x + ((at % perRow) - (inRow - 1) / 2) * pitch,
-      y: y + FEET_UNDER + (row - (used - 1) / 2) * ROW,
+      y: y + FEET_UNDER + (row - (used - 1) / 2) * ROW + lean,
     }
   })
 }
@@ -204,7 +212,7 @@ export const thoughtsOf = (
   const half = Math.min((perRow * pitch) / 2, x, whole - x)
 
   return seats.map(seat => {
-    const row = seats.filter(({ y }) => y === seat.y)
+    const row = seats.filter(other => isBeside(seat, other))
     const middle = row.reduce((sum, one) => sum + one.x, 0) / row.length
     const share =
       row.length === 1

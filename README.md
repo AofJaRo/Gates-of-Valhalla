@@ -41,6 +41,8 @@ The panel starts in Thai. Pick another language from the menu at the bottom of t
 | Vulcan | Every other kind of subagent | Code review and special tasks |
 | Apollo | Google Antigravity (`agy`) | Second opinions, pictures, file edits |
 
+Each god has a weapon: Zeus a thunderbolt, Hermes a caduceus, Minerva a spear and shield, Thor his hammer Mjolnir, Apollo a bow and Vulcan a forging hammer. You see them while a cat walks, thinks, celebrates or sleeps. At work its paws are full.
+
 You can use these names in the chat. "Have Hermes look for it" adds a short note telling Claude which agent you mean.
 
 ## What the panel shows
@@ -132,7 +134,7 @@ The painted originals and the scripts that cut them, which some comments call `g
 
 ## Credits
 
-- The cats and the scenery were painted with Google's Nano Banana.
+- The cats and the scenery were painted with Google's Nano Banana; the bridges, and the cats seen from behind, were modelled in Blender.
 - The lettering is [Mitr](https://github.com/cadsondemak/mitr) by the Mitr Project Authors, under the [SIL Open Font License 1.1](licenses/Mitr-OFL.txt).
 
 ## License
