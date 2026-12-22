@@ -1,0 +1,5 @@
+.DS_Store
+Thumbs.db
+*.log
+.claude-plugin/types/
+antigravity-images/

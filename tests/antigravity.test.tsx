@@ -1,0 +1,592 @@
+import type { On } from 'claude-code'
+import { expect, mock, test } from 'claude-code/testing'
+import { paintsAgainAt } from '../hooks/antigravity'
+import { mountCards } from './cards'
+
+const PANE = {
+  plugin: 'gates-of-valhalla',
+  component: 'Pane',
+  requestId: 'gates-of-valhalla',
+  surface: 'desktop',
+  props: {
+    title: 'Gates of Valhalla',
+    isFocused: false,
+    bodyColumns: 40,
+    placement: 'dock',
+    scroll: { offset: 0, bodyRows: 30 },
+    view: {},
+  },
+} as const
+
+const CALL = {
+  tool: 'mcp__gates-of-valhalla__ask_antigravity' as const,
+  tool_use_id: 'u1',
+  prompt: 'review "it"\nplease',
+  description: 'รีวิวโค้ด',
+}
+
+const step = (state: string, tool = 'read_file') =>
+  `${JSON.stringify({ event: 'step_update', step_update: { step_index: 2, state, step_type: 'tool', tool_name: tool } })}\n`
+const result = (fields: object) =>
+  `${JSON.stringify({ event: 'result', result: fields })}\n`
+
+let clock: ReturnType<typeof mock.clock>
+/** How often the quota was asked for. */
+let readings = 0
+
+/** Stands for agy: writes each piece, waiting where one is a promise. */
+const agy = (
+  on: On,
+  pieces: (string | Promise<void>)[],
+  kept: Record<string, unknown> = {},
+) => {
+  const started: { argv: readonly string[]; input?: string }[] = []
+  clock = mock.clock(on, { now: Number(kept.now ?? 0) })
+  mock.store(on, kept)
+  on('agent.list', () => ({ value: [] }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  on('session.cwd', () => ({ value: kept.cwd === undefined ? 'C:\\work\\app' : String(kept.cwd) }))
+  on('env.get', (_, e) => ({ value: e.name === 'USERPROFILE' ? 'C:\\Users\\me' : undefined }))
+  readings = 0
+  on('process.run', (_, e) => ({
+    value: e.argv[1] === 'models' ? { exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false, stderr: '', stdout: 'gemini-4-neon-low\tGemini Neon (Low)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\n' } : { exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false, stderr: '', ...((readings += 1) && {}), stdout: JSON.stringify({ command: { data: { groups: [{ buckets: [
+      { id: 'gemini-weekly', remaining_fraction: 0.81, reset_time: '2026-12-28T10:00:00Z' },
+      { id: 'gemini-5h', remaining_fraction: 0.314, reset_time: '2026-12-21T15:00:00Z' },
+    ] }, { buckets: [{ id: '3p-5h', remaining_fraction: 1 }, { id: '3p-weekly', remaining_fraction: 0.97 }] }] } } }) },
+  }))
+  on('process.spawn', async function* (_, e) {
+    started.push({ argv: e.argv, input: e.input })
+
+    for (const piece of pieces) {
+      if (typeof piece === 'string') {
+        yield { stream: 'stdout' as const, text: piece }
+      } else {
+        await piece
+      }
+    }
+
+    return { value: { code: 0, signal: null } }
+  })
+
+  return started
+}
+
+test('the answer comes back, though the stream is cut mid-line', async ($, on) => {
+  const whole = step('ACTIVE') + step('DONE') + result({ status: 'SUCCESS', response: 'ดีแล้ว\n' })
+  const started = agy(on, [whole.slice(0, 40), whole.slice(40, 170), whole.slice(170)])
+
+  const ran = await $.tool.call(CALL)
+  expect(ran.result).toBe('ดีแล้ว')
+
+  const sent = JSON.parse(started[0]?.input ?? '{}')
+  expect(sent.message.content).toBe(CALL.prompt)
+
+  const ui = await mountCards($, PANE)
+  expect(await ui.find({ type: 'Text', text: /^Antigravity$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /เสร็จแล้ว/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the astronaut shows the tool agy is using', async ($, on) => {
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  agy(on, [step('ACTIVE', 'search_web'), held, step('DONE', 'search_web'), result({ status: 'SUCCESS', response: 'ok' })])
+
+  const ui = await mountCards($, PANE)
+  const call = $.tool.call(CALL)
+  let seen
+  for (let i = 0; i < 100 && seen === undefined; i += 1) {
+    seen = await ui.find({ type: 'Text', text: /กำลังค้นเว็บ/ })
+  }
+  expect(seen).toBeDefined()
+  release()
+  await call
+  await ui.unmount()
+})
+
+test('a run that says nothing or fails is an error, not an answer', async ($, on) => {
+  const pieces = [result({ status: 'SUCCESS', response: '' })]
+  agy(on, pieces)
+  expect((await $.tool.call(CALL)).isError).toBe(true)
+
+  pieces[0] = result({ status: 'ERROR', error: 'quota exhausted' })
+  const failed = await $.tool.call({ ...CALL, tool_use_id: 'u2' })
+  expect(failed.isError).toBe(true)
+  expect(failed.text).toMatch(/quota exhausted/)
+
+  const ui = await mountCards($, PANE)
+  expect(await ui.find({ type: 'Text', text: /หยุดกลางคัน/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a refused tool is named beside the answer', async ($, on) => {
+  agy(on, [step('ACTIVE', 'write_file'), step('ERROR', 'write_file'), result({ status: 'SUCCESS', response: 'ok' })])
+  expect((await $.tool.call(CALL)).result).toMatch(/refused while it worked: write_file/)
+})
+
+test('agy is always started unable to write, run commands or call MCP', async ($, on) => {
+  const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })])
+  await $.tool.call(CALL)
+  const argv = started[0]?.argv ?? []
+  const { permissions } = JSON.parse(argv[argv.indexOf('--settings') + 1] ?? '{}')
+
+  for (const rule of ['write_file(*)', 'command(*)', 'mcp(*)']) {
+    expect(permissions.deny).toContain(rule)
+  }
+  expect(argv[argv.indexOf('--mode') + 1]).toBe('accept-edits')
+  expect(argv).not.toContain('--dangerously-skip-permissions')
+})
+
+test('stopping the turn stops the astronaut too', async ($, on) => {
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  agy(on, [step('ACTIVE'), held])
+  await $.turn.start({ text: 'go', turnId: 't1' })
+
+  const ui = await mountCards($, PANE)
+  const call = $.tool.call(CALL)
+  const reading = { type: 'Text', text: /กำลังอ่าน/ } as const
+  for (let i = 0; i < 100 && !(await ui.find(reading)); i += 1);
+  expect(await ui.find(reading)).toBeDefined()
+
+  await $.turn.complete({ text: '', answer: '', turnId: 't1', reason: 'aborted' } as never)
+  expect(await ui.find(reading)).toBeUndefined()
+
+  release()
+  await call
+  await ui.unmount()
+})
+
+test('switched off it starts nothing, and switched on it works again', async ($, on) => {
+  const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })])
+
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await mountCards($, { ...PANE, surface })
+    const before = started.length
+
+    await ui.press({ key: 'switch' })
+    expect(await ui.find({ type: 'Text', text: /ปิดอยู่/ })).toBeDefined()
+    const refused = await $.tool.call({ ...CALL, tool_use_id: `off-${surface}` })
+    expect(refused.text).toMatch(/switched Antigravity off/)
+    expect(started.length).toBe(before)
+
+    await ui.press({ key: 'switch' })
+    expect(await ui.find({ type: 'Text', text: /พร้อมรับงาน/ })).toBeDefined()
+    expect((await $.tool.call({ ...CALL, tool_use_id: `on-${surface}` })).result).toBe('ok')
+    await ui.unmount()
+  }
+})
+
+test('switching off ends the job under way, though agy is silent', async ($, on) => {
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  agy(on, [step('ACTIVE'), held])
+
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  const call = $.tool.call(CALL)
+  const working = { type: 'Text', text: /กำลังทำงาน 1 งาน/ } as const
+  for (let i = 0; i < 100 && !(await ui.find(working)); i += 1);
+  expect(await ui.find(working)).toBeDefined()
+
+  await ui.press({ key: 'switch' })
+  const ran = await call
+  expect(ran.isError).toBe(true)
+  expect(ran.text).toMatch(/switched it off/)
+  release()
+  await ui.unmount()
+})
+
+test('a new session keeps the last choice', async ($, on) => {
+  agy(on, [], { isAntigravityOn: false })
+  on('command.register', () => ({ value: { command: 'gates-of-valhalla' } }))
+  on('tool.register', () => ({ value: { tool: CALL.tool } }))
+  on('ui.close', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /ปิดอยู่/ })).toBeDefined()
+  await ui.unmount()
+})
+
+const stepOf = (id: number, state: string, tool: string, Path: string) =>
+  `${JSON.stringify({ event: 'step_update', step_update: { step_index: id, state, step_type: 'tool', tool_name: tool, tool_info: { parameters: { Path } } } })}\n`
+
+test('the quota stands beside the switch after a job', async ($, on) => {
+  agy(on, [result({ status: 'SUCCESS', response: 'ok' })])
+  await $.tool.call(CALL)
+  const ui = await mountCards($, PANE)
+  for (let i = 0; i < 100 && !(await ui.find({ type: 'Text', text: /^31%$/ })); i += 1);
+  expect(await ui.find({ type: 'Text', text: /^31%$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^81%$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a wide map has one short heading, a narrow one stacks it', async ($, on) => {
+  agy(on, [result({ status: 'SUCCESS', response: 'ok' })])
+  on('command.register', () => ({ value: { command: 'gates-of-valhalla' } }))
+  on('tool.register', () => ({ value: { tool: CALL.tool } }))
+  on('ui.close', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.settle()
+  await $.tool.call(CALL)
+  type Node = { type?: string; key?: string; props?: Record<string, unknown>; children?: Node[] }
+  const holds = (node: Node, key: string): boolean =>
+    (node.key ?? node.props?.key) === key || (node.children ?? []).some(child => holds(child, key))
+  const says = (node: Node, text: RegExp): boolean =>
+    text.test(String((node as { text?: string }).text ?? '')) || (node.children ?? []).some(child => typeof child === 'object' && says(child, text))
+
+  for (const [bodyColumns, isShort] of [[36, false], [82, true]] as const) {
+    const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns } })
+    const rows = ((await ui.findAll({ type: 'Box' })) as Node[]).filter(box => box.props?.flexDirection !== 'column')
+    expect(rows.some(row => holds(row, 'switch') && holds(row, 'model'))).toBe(isShort)
+    expect(rows.some(row => holds(row, 'team-mode') && holds(row, 'view'))).toBe(isShort)
+    expect(rows.some(row => says(row, /5 ชม/) && says(row, /สัปดาห์/))).toBe(isShort)
+
+    for (const key of ['switch', 'team-mode', 'view', 'model']) {
+      expect(await ui.findAll({ key })).toHaveLength(1)
+    }
+
+    await ui.unmount()
+  }
+})
+
+test('an answer opens from its card and closes again', async ($, on) => {
+  agy(on, [result({ status: 'SUCCESS', response: '# หัวข้อ' })])
+
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const id = `read-${surface}`
+    await $.tool.call({ ...CALL, tool_use_id: id })
+    const ui = await mountCards($, { ...PANE, surface })
+    await ui.press({ key: `read-agy-${id}` })
+    expect(await ui.find({ type: 'Markdown', text: /# หัวข้อ/ })).toBeDefined()
+    await ui.press({ key: 'back' })
+    expect(await ui.find({ type: 'Text', text: /^ลูกทีม$/ })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test('a picture is brought into the project, and none is no success', async ($, on) => {
+  const copied: string[] = []
+  const names = ['cat.jpg']
+  const started = agy(on, [result({ status: 'SUCCESS', response: 'วาดแล้ว', conversation_id: 'c-1' })])
+  on('fs.list', () => ({
+    value: [...names, 'notes.md'].map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })),
+  }))
+  on('fs.copy', (_, e) => {
+    copied.push(`${e.from} > ${e.to}`.replaceAll('\\', '/'))
+
+    return { value: undefined }
+  })
+
+  const paint = { ...CALL, tool: 'mcp__gates-of-valhalla__antigravity_image' as const }
+  const ran = await $.tool.call(paint)
+  expect(ran.result).toMatch(/C:\/work\/app\/antigravity-images\/cat\.jpg/)
+  expect(copied).toEqual([
+    'C:/Users/me/.gemini/antigravity-cli/brain/c-1/cat.jpg > C:/work/app/antigravity-images/cat.jpg',
+  ])
+  const argv = started[0]?.argv ?? []
+  expect(argv[argv.indexOf('--settings') + 1]).toMatch(/write_file\(\*\)/)
+
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /วาดภาพ 1/ })).toBeDefined()
+  await ui.press({ key: 'read-agy-u1' })
+  expect(await ui.find({ type: 'Markdown', text: /\[cat\.jpg\]\(file:\/\/\/C:\/work\/app\/antigravity-images\/cat\.jpg\)/ })).toBeDefined()
+  await ui.unmount()
+
+  names.pop()
+  expect((await $.tool.call({ ...paint, tool_use_id: 'u2' })).isError).toBe(true)
+})
+
+/** The project's folders as the disk tells of them: a name with nothing in it is a file. */
+type Tree = { [name: string]: Tree | null }
+
+const plant = (on: On, tree: Tree, closed?: string) =>
+  on('fs.list', (_, e) => {
+    const inside = (e.path ?? '').replaceAll('\\', '/').split('/work/app')[1] ?? ''
+    const here = inside.split('/').filter(Boolean).reduce<Tree | null | undefined>((at, name) => at?.[name], tree)
+
+    if (!here || inside === closed) {
+      throw new Error('ENOENT')
+    }
+
+    return {
+      value: Object.entries(here).map(([name, one]) => ({
+        name, kind: one ? ('dir' as const) : ('file' as const), size: 0, mtimeMs: 0, isLink: false,
+      })),
+    }
+  })
+
+test('an edit may not touch settings, and its files are named', async ($, on) => {
+  plant(on, { src: { 'a.ts': null } })
+  const started = agy(on, [
+    stepOf(1, 'ACTIVE', 'write_file', 'src\\a.ts'),
+    stepOf(1, 'DONE', 'write_file', 'src\\a.ts'),
+    stepOf(2, 'ACTIVE', 'write_file', '.claude\\settings.json'),
+    stepOf(2, 'ERROR', 'write_file', '.claude\\settings.json'),
+    result({ status: 'SUCCESS', response: 'แก้แล้ว' }),
+  ])
+  const ran = await $.tool.call({ ...CALL, tool: 'mcp__gates-of-valhalla__antigravity_edit' })
+  expect(ran.result).toMatch(/to be read and checked: src\\a\.ts\]/)
+
+  const argv = started[0]?.argv ?? []
+  const { permissions } = JSON.parse(argv[argv.indexOf('--settings') + 1] ?? '{}')
+  for (const rule of ['write_file(.git)', 'write_file(.claude)', 'write_file(.mcp.json)', 'command(*)', 'mcp(*)']) {
+    expect(permissions.deny).toContain(rule)
+  }
+})
+
+test('an edit is refused in the home folder and above it', async ($, on) => {
+  const kept: Record<string, unknown> = {}
+  const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })], kept)
+
+  for (const cwd of ['C:\\Users\\me', 'c:/users/ME/', 'C:\\Users', 'C:\\']) {
+    kept.cwd = cwd
+    const ran = await $.tool.call({ ...CALL, tool: 'mcp__gates-of-valhalla__antigravity_edit', tool_use_id: `h-${cwd.length}` })
+    expect(ran.text).toMatch(/home folder/)
+  }
+
+  for (const cwd of ['C:\\Users\\me\\.claude', 'c:/users/me/.CLAUDE/dev-mods/x', 'D:\\app\\.git\\hooks']) {
+    kept.cwd = cwd
+    const ran = await $.tool.call({ ...CALL, tool: 'mcp__gates-of-valhalla__antigravity_edit', tool_use_id: `s-${cwd.length}` })
+    expect(ran.text).toMatch(/inside a folder of settings/)
+  }
+  expect(started.length).toBe(0)
+})
+
+const EDIT = { ...CALL, tool: 'mcp__gates-of-valhalla__antigravity_edit' } as const
+
+test('settings further down the project are sealed one by one, and a new one is told of', async ($, on) => {
+  const started = agy(on, [
+    stepOf(1, 'ACTIVE', 'write_file', 'packages\\b\\Claude.md'),
+    stepOf(1, 'DONE', 'write_file', 'packages\\b\\Claude.md'),
+    result({ status: 'SUCCESS', response: 'ok' }),
+  ])
+  plant(on, {
+    'CLAUDE.md': null,
+    node_modules: { x: { 'CLAUDE.md': null } },
+    packages: { a: { 'CLAUDE.md': null, '.claude': { 'settings.json': null }, src: { 'a.ts': null } }, b: {} },
+  })
+  const ran = await $.tool.call(EDIT)
+  const argv = started[0]?.argv ?? []
+  const { permissions } = JSON.parse(argv[argv.indexOf('--settings') + 1] ?? '{}')
+  expect(permissions.deny.filter((rule: string) => rule.includes('/'))).toEqual([
+    'write_file(packages/a/CLAUDE.md)',
+    'write_file(packages/a/.claude)',
+  ])
+  expect(ran.result).toMatch(/WARNING[^\]]*packages\\b\\Claude\.md/)
+})
+
+test('a project with more folders than can be looked through gets no edits', async ($, on) => {
+  const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })])
+  plant(on, { many: Object.fromEntries(Array.from({ length: 5001 }, (_, i) => [`d${i}`, {}])) })
+  expect((await $.tool.call(EDIT)).text).toMatch(/could not be looked through/)
+  expect(started.length).toBe(0)
+})
+
+test('a project with more settings than a command can name gets no edits', async ($, on) => {
+  const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })])
+  plant(on, Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`${'d'.repeat(60)}${i}`, { 'CLAUDE.md': null }])))
+  expect((await $.tool.call(EDIT)).text).toMatch(/could not be looked through/)
+  expect(started.length).toBe(0)
+})
+
+test('a folder that cannot be read is sealed whole', async ($, on) => {
+  const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })])
+  plant(on, { packages: { a: {} } }, '/packages/a')
+  await $.tool.call(EDIT)
+  expect(started[0]?.argv.join(' ')).toContain('write_file(packages/a)')
+})
+
+test('a working copy under .claude is a project like any other', async ($, on) => {
+  const cwd = 'C:\\work\\app\\.claude\\worktrees\\blue'
+  const started = agy(on, [
+    stepOf(1, 'ACTIVE', 'write_file', `${cwd}\\a.ts`),
+    stepOf(1, 'DONE', 'write_file', `${cwd}\\a.ts`),
+    result({ status: 'SUCCESS', response: 'ok' }),
+  ], { cwd })
+  on('fs.list', () => ({ value: [] }))
+  const ran = await $.tool.call(EDIT)
+  expect(started.length).toBe(1)
+  expect(ran.result).toMatch(/to be read and checked/)
+  expect(ran.result).not.toMatch(/WARNING/)
+})
+
+test('a settings file begun by a run cut short is told of', async ($, on) => {
+  agy(on, [stepOf(1, 'ACTIVE', 'write_file', 'sub\\CLAUDE.md')])
+  plant(on, { sub: {} })
+  expect((await $.tool.call(EDIT)).text).toMatch(/WARNING[^\]]*sub\\CLAUDE\.md/)
+})
+
+test('a project that cannot be read gets no edits', async ($, on) => {
+  const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })])
+  on('fs.list', () => {
+    throw new Error('EACCES')
+  })
+  expect((await $.tool.call(EDIT)).text).toMatch(/could not be looked through/)
+  expect(started.length).toBe(0)
+})
+
+test('the cat paints for as long as a picture is in the making', async ($, on) => {
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  agy(on, [held, result({ status: 'ERROR', error: '503' })])
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  const call = $.tool.call({ ...CALL, tool: 'mcp__gates-of-valhalla__antigravity_image' })
+  const painting = { type: 'Text', text: /^กำลังวาดภาพ$/ } as const
+  for (let i = 0; i < 100 && !(await ui.find(painting)); i += 1);
+  expect(await ui.find(painting)).toBeDefined()
+  release()
+  await call
+  expect(await ui.find({ type: 'Text', text: /หยุดกลางคัน/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('each limit tells when it is full again, and is read anew then', async ($, on) => {
+  const at = Date.parse('2026-12-21T14:00:00Z')
+  agy(on, [result({ status: 'SUCCESS', response: 'ok' })], { now: at })
+  await $.tool.call(CALL)
+  await clock.settle()
+  const hour = new Date(at + 3_600_000).getHours()
+
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await mountCards($, { ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: new RegExp(`^รีเซ็ต ${hour}:00 น\\.$`) })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^รีเซ็ต จ\. 28 ธ\.ค\. \d+:00 น\.$/ })).toBeDefined()
+    await ui.unmount()
+  }
+
+  const before = readings
+  await clock.advance(59 * 60_000)
+  expect(readings).toBe(before)
+  await clock.advance(2 * 60_000)
+  expect(readings).toBe(before + 1)
+})
+
+test('a picked model does the work and shows its own limits, until let go', async ($, on) => {
+  const kept: Record<string, unknown> = {}
+  const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })], kept)
+  on('command.register', () => ({ value: { command: 'gates-of-valhalla' } }))
+  on('tool.register', () => ({ value: { tool: CALL.tool } }))
+  on('ui.close', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.settle()
+
+  let turn = 0
+  const modelOf = async (more = {}) => {
+    turn += 1
+    await $.tool.call({ ...CALL, ...more, tool_use_id: `m${turn}` })
+    const argv = started.at(-1)?.argv ?? []
+
+    return argv[argv.indexOf('--model') + 1]
+  }
+  expect(await modelOf()).toBe('gemini-4-neon-high')
+  expect(await modelOf({ model: 'gemini-4-neon-low' })).toBe('gemini-4-neon-low')
+
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await mountCards($, { ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: /^81%$/ })).toBeDefined()
+    await $.ui.select({ plugin: 'gates-of-valhalla', key: 'model', value: 'claude-opus-5-5-low' })
+    expect(await ui.find({ type: 'Text', text: /^97%$/ })).toBeDefined()
+    expect(await modelOf()).toBe('claude-opus-5-5-low')
+    expect(await modelOf({ model: 'gemini-4-neon-low' })).toBe('claude-opus-5-5-low')
+    expect(await modelOf({ tool: 'mcp__gates-of-valhalla__antigravity_image' })).toBe('gemini-4-carbon-low')
+    await $.ui.select({ plugin: 'gates-of-valhalla', key: 'model', value: '' })
+    expect(await modelOf()).toBe('gemini-4-neon-high')
+    await ui.unmount()
+  }
+})
+
+test('a pick is kept for the next session, but not one agy no longer has', async ($, on) => {
+  const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })], { antigravityModel: 'gemini-gone' })
+  on('command.register', () => ({ value: { command: 'gates-of-valhalla' } }))
+  on('tool.register', () => ({ value: { tool: CALL.tool } }))
+  on('ui.close', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.settle()
+  await $.tool.call(CALL)
+  expect(started[0]?.argv).toContain('gemini-4-neon-high')
+})
+
+const REFUSAL =
+  'Blocked: image generation quota is exhausted (`RESOURCE_EXHAUSTED`, HTTP 429: *"You have exhausted your capacity on this model. Your quota will reset after 2h37m16s."*). No file could be saved.'
+const PAINT = { ...CALL, tool: 'mcp__gates-of-valhalla__antigravity_image' as const }
+
+test('the time to paint again is read from a refusal, and from nothing else', async () => {
+  expect(paintsAgainAt(REFUSAL, 1000)).toBe(1000 + ((2 * 60 + 37) * 60 + 16) * 1000)
+  expect(paintsAgainAt('exhausted your capacity. Your quota will reset after 45.5s.', 0)).toBe(45_500)
+  expect(paintsAgainAt('The quota is exhausted.', 0)).toBeUndefined()
+  expect(paintsAgainAt('Your quota will reset after 2h.', 0)).toBeUndefined()
+  expect(paintsAgainAt('exhausted; it will reset after lunch', 0)).toBeUndefined()
+})
+
+test('a refusal to paint is shown until its time is over', async ($, on) => {
+  const at = Date.parse('2026-12-21T04:00:00Z')
+  const kept: Record<string, unknown> = { now: at }
+  agy(on, [result({ status: 'SUCCESS', response: REFUSAL, conversation_id: 'c-1' })], kept)
+  on('fs.list', () => ({ value: [] }))
+
+  // Words that only speak of a refusal are none.
+  await $.tool.call({ ...CALL, tool_use_id: 'w1' })
+  let ui = await mountCards($, PANE)
+  expect(await ui.find({ type: 'Text', text: /^หมด$/ })).toBeUndefined()
+  await ui.unmount()
+
+  expect((await $.tool.call(PAINT)).isError).toBe(true)
+  const then = new Date(at + ((2 * 60 + 37) * 60 + 16) * 1000)
+  const time = `${then.getHours()}:${String(then.getMinutes()).padStart(2, '0')}`
+
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    ui = await mountCards($, { ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: /^หมด$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: new RegExp(`^รีเซ็ต ${time} น\\.$`) })).toBeDefined()
+    await ui.unmount()
+  }
+
+  ui = await mountCards($, PANE)
+  await clock.advance((2 * 60 + 38) * 60_000)
+  expect(await ui.find({ type: 'Text', text: /^หมด$/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a picture that comes through ends the refusal at once', async ($, on) => {
+  const names: string[] = []
+  agy(on, [result({ status: 'SUCCESS', response: REFUSAL, conversation_id: 'c-1' })])
+  on('fs.list', () => ({
+    value: names.map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })),
+  }))
+  on('fs.copy', () => ({ value: undefined }))
+  await $.tool.call(PAINT)
+  const ui = await mountCards($, PANE)
+  expect(await ui.find({ type: 'Text', text: /^หมด$/ })).toBeDefined()
+  names.push('cat.jpg')
+  await $.tool.call({ ...PAINT, tool_use_id: 'u2' })
+  expect(await ui.find({ type: 'Text', text: /^หมด$/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a new session still knows of the refusal, but not of one that is over', async ($, on) => {
+  const kept: Record<string, unknown> = { paintsAgainAt: 60_000 }
+  agy(on, [], kept)
+  on('command.register', () => ({ value: { command: 'gates-of-valhalla' } }))
+  on('tool.register', () => ({ value: { tool: CALL.tool } }))
+  on('ui.close', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await mountCards($, PANE)
+  expect(await ui.find({ type: 'Text', text: /^หมด$/ })).toBeDefined()
+  await clock.advance(61_000)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(await ui.find({ type: 'Text', text: /^หมด$/ })).toBeUndefined()
+  await ui.unmount()
+})

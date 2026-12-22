@@ -1,0 +1,9 @@
+{
+  "name": "gates-of-valhalla",
+  "version": "1.13.0",
+  "description": "Gates of Valhalla: a pane where cat gods stand for Claude, its subagents and Antigravity",
+  "author": { "name": "AofJaRo" },
+  "repository": "https://github.com/AofJaRo/Gates-of-Valhalla",
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}

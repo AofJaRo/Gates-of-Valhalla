@@ -1,0 +1,6 @@
+{
+  "name": "gates-of-valhalla",
+  "description": "A Claude Code panel where cat gods stand for the agents at work",
+  "owner": { "name": "AofJaRo" },
+  "plugins": [{ "name": "gates-of-valhalla", "source": "./" }]
+}

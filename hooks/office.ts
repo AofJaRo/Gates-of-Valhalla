@@ -1,0 +1,328 @@
+import type { AgentStatus } from 'claude-code'
+
+import type { Activities, Activity, Gear, Guest, Log, Spent, Step } from '../types'
+import { JOBS } from './antigravity'
+
+export const MAIN = 'main'
+
+export type Pose =
+  | 'idle'
+  | 'thinking'
+  | 'reading'
+  | 'typing'
+  | 'writing'
+  | 'painting'
+  | 'studying'
+  | 'equipped'
+  | 'browsing'
+  | 'delegating'
+  | 'asking'
+  | 'tinkering'
+  | 'done'
+  | 'failed'
+
+const TOOL_POSES: Record<string, Pose> = {
+  Read: 'reading',
+  Grep: 'reading',
+  Glob: 'reading',
+  LSP: 'reading',
+  Bash: 'typing',
+  PowerShell: 'typing',
+  Edit: 'writing',
+  Write: 'writing',
+  NotebookEdit: 'writing',
+  WebFetch: 'browsing',
+  WebSearch: 'browsing',
+  Agent: 'delegating',
+  SendMessage: 'delegating',
+  AskUserQuestion: 'asking',
+  ExitPlanMode: 'asking',
+  ...Object.fromEntries(JOBS.map(({ tool }) => [tool, 'delegating' as const])),
+  // Antigravity's own tools
+  read_file: 'reading',
+  view_file: 'reading',
+  list_dir: 'reading',
+  find_by_name: 'reading',
+  grep_search: 'reading',
+  run_command: 'typing',
+  write_file: 'writing',
+  write_to_file: 'writing',
+  edit_file: 'writing',
+  replace_file_content: 'writing',
+  multi_replace_file_content: 'writing',
+  generate_image: 'painting',
+  search_web: 'browsing',
+  read_url_content: 'browsing',
+  invoke_subagent: 'delegating',
+}
+
+const KEPT_STEPS = 12
+
+/** Whichever tool it goes through, a skill or MCP server is what counts. */
+const GEAR_POSES: Record<Gear['kind'], Pose> = {
+  skill: 'studying',
+  mcp: 'equipped',
+}
+
+const countIn = (gears: Log['gears'], gear?: Gear): Log['gears'] => {
+  if (gear === undefined) {
+    return gears
+  }
+
+  const isSame = (one: Gear) => one.kind === gear.kind && one.name === gear.name
+
+  return gears.some(isSame)
+    ? gears.map(one => (isSame(one) ? { ...one, count: one.count + 1 } : one))
+    : [...gears, { ...gear, count: 1 }]
+}
+
+export const NOTHING: Spent = { read: 0, written: 0, reread: 0 }
+
+export const plus = (a: Spent, b: Spent): Spent => ({
+  read: a.read + b.read,
+  written: a.written + b.written,
+  reread: a.reread + b.reread,
+})
+
+/** The one number to go by; what is read again would drown the rest of it. */
+export const totalOf = ({ read, written }: Spent): number => read + written
+
+/** The API's own count of one request. */
+export const spentOf = (usage: {
+  input_tokens: number
+  output_tokens: number
+  cache_read_input_tokens: number
+  cache_creation_input_tokens: number
+}): Spent => ({
+  read: usage.input_tokens + usage.cache_creation_input_tokens,
+  written: usage.output_tokens,
+  reread: usage.cache_read_input_tokens,
+})
+
+/**
+ * About how many tokens a text is, for the while the API has not counted it. By
+ * 235 replies of code, commands and Thai: two plain characters to one, and one
+ * to each of any other script.
+ */
+export const guessOf = (text: string): number => {
+  const others = text.replace(/[\x00-\x7f]/g, '').length
+
+  return (text.length - others) / 2 + others
+}
+
+/** Sets what a loop's turn has used so far. */
+export const spend = (all: Activities, loop: string, spent: Spent): Activities => {
+  const now = all[loop]
+
+  return now === undefined
+    ? all
+    : {
+        ...all,
+        [loop]: { ...now, spent, countedFrom: totalOf(now.spent ?? NOTHING) },
+      }
+}
+
+export const poseOfTool = (tool: string): Pose =>
+  (Object.hasOwn(TOOL_POSES, tool) ? TOOL_POSES[tool] : undefined) ??
+  'tinkering'
+
+const freshLog = (now: number): Log => ({
+  startedAt: now,
+  steps: [],
+  counts: {},
+  gears: [],
+})
+
+export const startTurn = (
+  all: Activities,
+  loop: string,
+  now: number,
+  /** Skills the person called by name, before the turn began. */
+  skills: string[] = [],
+): Activities =>
+  skills.reduce(
+    (rest, name) => addSkill(rest, loop, name),
+    { ...all, [loop]: { phase: 'working' as const, ...freshLog(now) } },
+  )
+
+/** Notes a skill no tool call told of; one already on the desk stays as it is. */
+export const addSkill = (
+  all: Activities,
+  loop: string,
+  name: string,
+): Activities => {
+  const now = all[loop]
+  const isKnown = now?.gears.some(one => one.kind === 'skill' && one.name === name)
+
+  return now === undefined || isKnown
+    ? all
+    : { ...all, [loop]: { ...now, gears: countIn(now.gears, { kind: 'skill', name }) } }
+}
+
+export const endTurn = (
+  all: Activities,
+  loop: string,
+  end: { isAnswered: boolean; now: number },
+): Activities => {
+  const log = all[loop] ?? freshLog(end.now)
+
+  return {
+    ...all,
+    [loop]: {
+      ...log,
+      phase: 'done',
+      steps: log.steps.map(one =>
+        one.state === 'running' ? { ...one, state: 'failed' } : one,
+      ),
+      isAnswered: end.isAnswered,
+      endedAt: end.now,
+    },
+  }
+}
+
+export const startTool = (
+  all: Activities,
+  loop: string,
+  step: Omit<Step, 'state'>,
+  now: number,
+): Activities => {
+  const was = all[loop]
+  const log = was?.phase === 'working' ? was : freshLog(now)
+  const next: Step = { ...step, state: 'running' }
+  const kind = poseOfStep(next)
+
+  return {
+    ...all,
+    [loop]: {
+      ...log,
+      phase: 'working',
+      steps: [...log.steps, next].slice(-KEPT_STEPS),
+      counts: { ...log.counts, [kind]: (log.counts[kind] ?? 0) + 1 },
+      gears: countIn(log.gears, step.gear),
+    },
+  }
+}
+
+/** A tool may settle after its turn was stopped: a finished loop stays so. */
+export const endTool = (
+  all: Activities,
+  loop: string,
+  id: string,
+  isOk: boolean,
+): Activities => {
+  const now = all[loop]
+
+  if (now?.phase !== 'working') {
+    return all
+  }
+
+  const steps = now.steps.map(one =>
+    one.id === id ? { ...one, state: isOk ? ('ok' as const) : ('failed' as const) } : one,
+  )
+
+  return { ...all, [loop]: { ...now, steps } }
+}
+
+/** Ends the guests still at work for a host whose own turn is over. */
+export const endGuests = (
+  all: Activities,
+  guests: Guest[],
+  now: number,
+  host?: string,
+): Activities =>
+  guests
+    .filter(one => one.run === undefined)
+    .filter(one => host === undefined || one.host === host)
+    .filter(one => all[one.id]?.phase === 'working')
+    .reduce((rest, one) => endTurn(rest, one.id, { isAnswered: false, now }), all)
+
+/** What the character is seen doing: the latest step still running. */
+const stepInHand = (activity?: Activity): Step | undefined =>
+  activity?.phase === 'working'
+    ? activity.steps.findLast(one => one.state === 'running')
+    : undefined
+
+export const gearInHand = (activity?: Activity): Gear | undefined =>
+  stepInHand(activity)?.gear
+
+// By the names tools give their arguments, spelled small: the most telling first.
+const TELLING = [
+  'description',
+  'pattern',
+  'query',
+  'filepath',
+  'notebookpath',
+  'absolutepath',
+  'path',
+  'directorypath',
+  'url',
+  'skill',
+  'commandline',
+  'command',
+]
+
+/** What a tool was used on, in a few words: a file's name, a search, a command. */
+export const detailOf = (input: Record<string, unknown>): string => {
+  const spelledSmall = new Map(
+    Object.entries(input).map(([key, value]) => [
+      key.toLowerCase().replaceAll('_', ''),
+      value,
+    ]),
+  )
+  const key = TELLING.find(one => {
+    const value = spelledSmall.get(one)
+
+    return typeof value === 'string' && value.trim() !== ''
+  })
+
+  if (key === undefined) {
+    return ''
+  }
+
+  const words = String(spelledSmall.get(key)).replace(/\s+/g, ' ').trim()
+  const said = key.endsWith('path')
+    ? (words.split(/[\\/]/).findLast(part => part !== '') ?? words)
+    : words
+
+  return said.length > 80 ? `${said.slice(0, 79)}…` : said
+}
+
+export const poseOfStep = ({ gear, tool }: Step): Pose =>
+  gear === undefined ? poseOfTool(tool) : GEAR_POSES[gear.kind]
+
+/** `mcp__server__tool` as the person knows it: `tool`. */
+export const shortName = (tool: string): string =>
+  tool.startsWith('mcp__') ? (tool.split('__').at(-1) ?? tool) : tool
+
+const STATUS_POSES: Record<AgentStatus, Pose> = {
+  pending: 'idle',
+  running: 'thinking',
+  waiting: 'idle',
+  idle: 'idle',
+  completed: 'done',
+  failed: 'failed',
+  killed: 'failed',
+}
+
+export const poseOf = (activity?: Activity, status?: AgentStatus): Pose => {
+  const isCut = status === 'failed' || status === 'killed'
+
+  if (activity === undefined || isCut) {
+    return status === undefined ? 'idle' : STATUS_POSES[status]
+  }
+
+  if (activity.phase === 'done') {
+    return activity.isAnswered ? 'done' : 'failed'
+  }
+
+  const step = stepInHand(activity)
+
+  return step === undefined ? 'thinking' : poseOfStep(step)
+}
+
+export const isFinished = (pose: Pose): boolean =>
+  pose === 'done' || pose === 'failed'
+
+/** It waits for the person's answer, or its work did not come off. */
+export const needsLook = (pose: Pose): boolean =>
+  pose === 'asking' || pose === 'failed'
