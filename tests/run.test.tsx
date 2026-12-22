@@ -2,7 +2,7 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import { mountCards } from './cards'
 
-import { activityOf, folderOf, isBegunHere, runOf } from '../hooks/run'
+import { activityOf, answerOf, folderOf, isBegunHere, runOf } from '../hooks/run'
 
 const PANE = {
   plugin: 'gates-of-valhalla',
@@ -33,7 +33,7 @@ const said = (content: string) => ({ type: 'PLANNER_RESPONSE', content, input_to
 const back = (status = 'DONE') => ({ type: 'GENERIC', status, content: 'Created At: x' })
 
 /** Stands for the disk agy works on: its locks, and what each run has written. */
-const disk = (on: On, hasAgy = true, pictures = ['cat.jpg']) => {
+const disk = (on: On, hasAgy = true, pictures = ['cat.jpg'], paintedAt = '2026-12-21T13:09:00Z') => {
   const runs = new Map<string, { isLive: boolean; text: string }>()
   /** By run: the folder agy's log says it works in. */
   const places = new Map<string, string>()
@@ -58,7 +58,7 @@ const disk = (on: On, hasAgy = true, pictures = ['cat.jpg']) => {
         ? [...runs.keys()].map(id => entry(`${id}.lock`))
         : /log$/.test(e.path ?? '')
           ? [...places.keys()].map(id => entry(`cli-${id}.log`))
-          : pictures.map(entry),
+          : pictures.map(name => ({ ...entry(name), mtimeMs: Date.parse(paintedAt) })),
     }
   })
   on('fs.read', (_, e) => {
@@ -253,7 +253,8 @@ test("the office's own job has one cat, not two", async ($, on) => {
 })
 
 test('a refusal to paint is learnt from a run in a script too', async ($, on) => {
-  const { runs, clock } = disk(on, true, [])
+  // The picture is from a run before this one, in the same conversation.
+  const { runs, clock } = disk(on, true, ['old.jpg'], '2026-12-21T12:00:00Z')
   let release = () => {}
   const held = new Promise<void>(resolve => (release = resolve))
   on('tool.call', async () => {
@@ -276,6 +277,8 @@ test('a refusal to paint is learnt from a run in a script too', async ($, on) =>
   })
   await clock.advance(3000)
   expect(await ui.find({ type: 'Text', text: /^หมด$/ })).toBeDefined()
+  // Words without a picture are no picture: the cat has not made it.
+  expect(await ui.find({ type: 'Text', text: /^ต้องดู 1/ })).toBeDefined()
   release()
   await call
   await ui.unmount()
@@ -303,8 +306,8 @@ test('a transcript is read as steps, files, tokens and an answer', async () => {
   expect(run.spent).toEqual({ read: 200, written: 20, reread: 0 })
   expect(run.text).toBe('')
   expect(run.steps.map(one => one.state)).toEqual(['ok', 'failed', 'running'])
-  expect(activityOf(run, 9, false).gears).toEqual([{ kind: 'mcp', name: 'SAP Docs', count: 1 }])
-  expect(activityOf(run, 9, true)).toMatchObject({ phase: 'done', isAnswered: false })
+  expect(activityOf(run, 9).gears).toEqual([{ kind: 'mcp', name: 'SAP Docs', count: 1 }])
+  expect(activityOf(run, 9, answerOf(run, []))).toMatchObject({ phase: 'done', isAnswered: false })
 })
 
 test('a picture is in the making until the painter reports back', async () => {

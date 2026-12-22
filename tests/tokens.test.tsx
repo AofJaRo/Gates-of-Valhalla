@@ -143,6 +143,7 @@ test('a guess is near what such a text comes to', async () => {
 })
 
 test('a message that calls on a cat by name carries a note of who it is', async ($, on) => {
+  mock.clock(on)
   const heard: (readonly string[] | undefined)[] = []
   on('prompt.submit', (_, e) => {
     heard.push(e.context)

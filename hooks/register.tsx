@@ -106,6 +106,7 @@ const activities = atom(
   {},
   { shape: 'activities-3' },
 )
+const askedAt = atom({ plugin: 'gates-of-valhalla', key: 'askedAt' } as const, 0)
 const guests = atom({ plugin: 'gates-of-valhalla', key: 'guests' } as const, [], {
   shape: 'guests-3',
 })
@@ -290,9 +291,14 @@ const seat = (all: Guest[], guest: Guest): Guest[] => {
 const agyHome = async ($: EngineInterface): Promise<string> =>
   `${(await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))}/.gemini/antigravity-cli`
 
-const picturesOf = async ($: EngineInterface, conversation: string): Promise<string[]> =>
+/** The pictures in a conversation's folder; one taken up again holds older ones too. */
+const picturesOf = async (
+  $: EngineInterface,
+  conversation: string,
+  since = 0,
+): Promise<string[]> =>
   (await $.fs.list(`${await agyHome($)}/brain/${conversation}`))
-    .filter(one => one.kind === 'file' && /\.(png|jpe?g|webp)$/i.test(one.name))
+    .filter(one => one.kind === 'file' && one.mtimeMs >= since && /\.(png|jpe?g|webp)$/i.test(one.name))
     .map(one => one.name)
 
 /** Watches for runs of agy's that this session's commands began. */
@@ -354,7 +360,7 @@ const follow = async (
   lookout.followed.set(conversation, transcript.length)
   const run = runOf(transcript)
   const now = await $.clock.now()
-  const images = isOver ? await picturesOf($, conversation).catch(() => []) : []
+  const images = isOver ? await picturesOf($, conversation, run.startedAt).catch(() => []) : []
   const folder = `${home}/brain/${conversation}`.replaceAll('\\', '/')
   const answer = isOver
     ? answerOf(
@@ -377,7 +383,7 @@ const follow = async (
   )
   await update($, activities, all => {
     const { spent, countedFrom } = all[id] ?? {}
-    const told = { ...activityOf(run, now, isOver), spent, countedFrom }
+    const told = { ...activityOf(run, now, answer), spent, countedFrom }
 
     return spend({ ...all, [id]: told }, id, run.spent)
   })
@@ -735,12 +741,17 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
-    const isAsked =
-      e.command === undefined &&
-      e.isMeta !== true &&
-      !NOT_THE_PERSON.has(e.origin.kind)
+    if (e.isMeta === true || NOT_THE_PERSON.has(e.origin.kind)) {
+      return next(e)
+    }
 
-    if (!isAsked) {
+    // Nobody may be there when a schedule fires, to have seen what came of the work.
+    if (e.origin.kind !== 'scheduled-trigger') {
+      const now = await $.clock.now()
+      await update($, askedAt, () => now)
+    }
+
+    if (e.command !== undefined) {
       return next(e)
     }
 
@@ -1217,8 +1228,8 @@ export const register: Register = on => {
     })
 
     // Work done before the person's latest message is put away, and its cat
-    // goes back to sleep.
-    const since = all[MAIN]?.startedAt ?? 0
+    // goes back to sleep. A subagent's report begins a turn too, and must not.
+    const since = await read($, askedAt)
     const isEarlier = ({ activity, member, pose }: Card): boolean =>
       isFinished(pose) &&
       (activity?.phase === 'done' ? activity.endedAt : member.startTime) < since

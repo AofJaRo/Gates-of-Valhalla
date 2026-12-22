@@ -8,23 +8,25 @@ A panel for [Claude Code](https://claude.com/claude-code) where cat gods stand f
 
 ## Install
 
-The map needs the Claude Code desktop app; in a terminal the panel shows cards instead. Built and tested on Windows 11 with Claude Code 2.1.354. It uses Claude Code's hooks modules, so older versions may not load it. macOS and Linux have not been tested.
+The map needs the Claude Code desktop app; in a terminal the panel shows a simpler view of cards instead. Built and tested on Windows 11 with Claude Code 2.1.354. Older versions may not load it, or may not know the `--marketplace` option below: check yours with `claude --version`. macOS and Linux have not been tested.
 
-At the prompt of a Claude Code terminal session:
+Install it in **one** of these three ways.
+
+1. At the prompt of a Claude Code terminal session:
 
 ```
 /plugin install gates-of-valhalla --marketplace AofJaRo/Gates-of-Valhalla
 ```
 
-From a shell:
+2. From a shell:
 
 ```
 claude plugin install gates-of-valhalla --marketplace AofJaRo/Gates-of-Valhalla
 ```
 
-In the desktop app, click **+** next to the prompt box, then **Plugins**, then **Add marketplace** with `AofJaRo/Gates-of-Valhalla`, then **Add plugin** for Gates of Valhalla.
+3. In the desktop app, click **+** next to the prompt box, then **Plugins**, then **Add marketplace** with `AofJaRo/Gates-of-Valhalla`, then **Add plugin** for Gates of Valhalla.
 
-Start a new session: the panel opens by itself. To open it again after closing it, type:
+Then start a new session: the panel opens by itself. To open it again after closing it, type:
 
 ```
 /gates-of-valhalla
@@ -85,7 +87,7 @@ Off by default. Its paw switch is in the panel, above the map or the cards. Whil
 
 ## Google Antigravity (optional)
 
-Everything above works without it. To use Apollo, [install the Antigravity command line tool](https://antigravity.google/docs/cli/install) (`agy`) and sign in to it yourself with `agy login`. The Antigravity paw switch at the top of the panel turns it on and off. It is on by default.
+Everything above works without it. To use Apollo, [install the Antigravity command line tool](https://antigravity.google/docs/cli/install) (`agy`) and sign in to it yourself with `agy login`. The Antigravity paw switch at the top of the panel turns it on and off. It is on by default. Without `agy` on your computer there is nothing for it to start. If you have `agy` and do not want Claude to use it, turn the switch off.
 
 The mod gives Claude three more tools. They need `agy`, and they refuse to run while the switch is off:
 
@@ -130,6 +132,8 @@ claude plugin validate .
 To add a language, add it to `Language` in `types/index.d.ts`, its words to `WORDS` and `LANGUAGES` in `hooks/words.ts`, and the cat names in `hooks/names.ts`.
 
 The painted originals and the scripts that cut them, which some comments call `gates-of-valhalla-art`, are not in this repository.
+
+What changed in each version is in the [changelog](CHANGELOG.md).
 
 ## Credits
 

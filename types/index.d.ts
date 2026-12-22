@@ -100,6 +100,8 @@ declare module 'claude-code' {
     'gates-of-valhalla': {
       activities: Shaped<Activities>
       guests: Shaped<Guest[]>
+      /** When the person last sent a message. */
+      askedAt: number
       isAntigravityOn: boolean
       /** Whether Claude is told to share its work out among the cats. */
       isTeamMode: boolean

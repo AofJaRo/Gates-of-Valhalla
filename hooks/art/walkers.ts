@@ -1,9 +1,9 @@
 import type { Figure } from '../figure'
 
-// Painted with Nano Banana, four of the walks on a sheet of their own; cut by
+// Painted with Nano Banana, three of the walks on a sheet of their own; cut by
 // gates-of-valhalla-art/walk/cut.py: 152 by 157 WebP in base64, each walk four of them side by side.
 // The walks away are modelled in Blender by gates-of-valhalla-art/walk/away.py.
-// So are the weapons, by gates-of-valhalla-art/arms/model.py.
+// So are the weapons, by gates-of-valhalla-art/arms/model.py, but for the bolt Zeus holds.
 
 export const KING_FIGURE: Figure = {
   walk:

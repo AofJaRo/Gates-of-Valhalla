@@ -1,0 +1,73 @@
+# Changelog
+
+## 1.17.1 - 2026-12-22
+
+### Fixed
+
+- A cat that has finished or failed stays on show until your next message. Before, it went back to sleep as soon as a background agent reported back or a scheduled prompt ran.
+- When a command starts `agy` to make a picture and no picture comes, Apollo's job now shows as failed.
+
+### Changed
+
+- The README says that the three ways to install are alternatives, how to check your version, and what the Antigravity switch does without `agy`.
+- The pictures in the README show the switches in their right place.
+
+## 1.17.0 - 2026-12-22
+
+### Changed
+
+- On the map, cats now hold their weapons in their paws while they think or celebrate. They sleep with the weapon beside them and carry it on their back when they walk, whether you see them from the front or from behind.
+- The weapons of Hermes, Minerva, Thor, Apollo and Vulcan are now modelled in 3D. For Zeus, only the view from behind is new.
+- The pictures in the README show the new weapons.
+
+## 1.16.1 - 2026-12-22
+
+### Changed
+
+- The README now explains more:
+  - what the mod needs, before the install steps
+  - how to get `agy` and sign in to it
+  - where the Antigravity and team mode switches are
+  - what the Antigravity switch does not stop: a command or script that starts `agy` still runs, and still sends what it reads to Google
+
+### Fixed
+
+- While the Antigravity switch is off, the panel no longer runs `agy usage` to check your limits. It checks again as soon as you turn the switch on.
+- Cats seen from behind now match the colour tone of the other cat pictures, and their ears are whole.
+
+## 1.16.0 - 2026-12-22
+
+### New
+
+- The islands, bridges, meadow and sky are now seen at an angle from above.
+- On the map, each god has its own weapon with it while it walks, thinks, celebrates or sleeps. At work its paws are full.
+  - Zeus: a thunderbolt
+  - Hermes: a caduceus
+  - Minerva: a spear and shield
+  - Thor: his hammer Mjolnir
+  - Apollo: a bow
+  - Vulcan: a forging hammer
+- Zeus has a new 3D look on the map. His picture on the cards is the same as before.
+
+### Changed
+
+- Cats walking up the map are now seen from behind.
+- Cats side by side on an island stand slightly in front of and behind each other instead of in a straight line.
+- The islands and bridges are laid out anew, on the wide map and on the narrow one. Both maps are a little taller.
+
+### Fixed
+
+- Thought bubbles no longer cover the name boards of the islands above them.
+
+## 1.13.0 - 2026-12-22
+
+First version in this repository.
+
+- **The map:** cat gods stand for Claude, its subagents and Google Antigravity, and walk between floating islands as their work changes. The map needs the desktop app; elsewhere the panel shows cards.
+- **Details at a glance:** thought bubbles show the current step and coins show the tokens used this turn. Click a cat at work to see its latest steps.
+- **Names in chat:** call a cat by name, as in "Have Hermes look for it", and Claude is told which agent you mean.
+- **Team mode:** asks Claude to share suitable work among its subagents. It is off by default and uses more of your quota.
+- **Google Antigravity (optional):** Claude can ask it questions, have it make pictures and let it edit project files. It needs the `agy` command line tool. A switch in the panel turns these three tools off. The panel also shows your remaining limits for text models: those for Gemini, or those for the other models if you pick one of them.
+- **Five languages:** Thai, English, Japanese, Chinese and Korean. The panel starts in Thai and remembers your choice.
+- Open the panel again at any time with `/gates-of-valhalla`.
+- Built and tested on Windows 11. macOS and Linux have not been tested.

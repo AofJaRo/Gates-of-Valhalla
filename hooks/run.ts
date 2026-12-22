@@ -149,26 +149,27 @@ export const runOf = (transcript: string): Run => {
   return run
 }
 
-/** The run as the office shows any other loop's turn. */
-export const activityOf = (run: Run, now: number, isOver: boolean): Activity => {
+/** The run as the office shows any other loop's turn; over once it has its answer. */
+export const activityOf = (run: Run, now: number, answer?: Answer): Activity => {
   const loop = 'run'
   const begun = startTurn({}, loop, run.startedAt ?? now)
   const worked = run.steps.reduce((all, { state, ...step }) => {
     const started = startTool(all, loop, step, now)
 
-    return state === 'running' && !isOver
+    return state === 'running' && answer === undefined
       ? started
       : endTool(started, loop, step.id, state === 'ok')
   }, begun)
-  const ended = isOver
-    ? endTurn(worked, loop, { isAnswered: run.text !== '', now })
+  const ended = answer
+    ? endTurn(worked, loop, { isAnswered: answer.isSuccess, now })
     : worked
 
   return ended[loop]!
 }
 
+/** A painting job that brought no picture failed, whatever it says. */
 export const answerOf = (run: Run, images: string[]): Answer => ({
-  isSuccess: run.text !== '',
+  isSuccess: run.text !== '' && (run.work !== 'image' || images.length > 0),
   text: run.text,
   images,
   files: run.files,

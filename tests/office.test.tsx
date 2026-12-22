@@ -238,6 +238,7 @@ test('the card names the server in use', async ($, on) => {
 test('every cat sleeps until its work comes, and again when it is put away', async ($, on) => {
   const agents: AgentInfo[] = []
   const clock = seat(on, agents)
+  on('prompt.submit', (_, e) => ({ text: e.text }))
   const asleep = (name: string) => ({ type: 'Box', key: `rest-${name}` }) as const
   const everyone = ['Explore', 'Plan', 'general-purpose', ANTIGRAVITY, 'subagent']
 
@@ -266,13 +267,43 @@ test('every cat sleeps until its work comes, and again when it is put away', asy
   await finished.unmount()
 
   await clock.advance(10)
-  await $.turn.start({ text: 'next', turnId: 't2' })
+  await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false } as never)
   const later = await mountCards($, { ...PANE, surface: 'desktop' })
   expect(await later.find(asleep('Explore'))).toBeDefined()
   expect(await later.find({ key: 'view-a1' } as never)).toBeUndefined()
   await later.press({ key: 'earlier' })
   expect(await later.find({ key: 'view-a1' } as never)).toBeDefined()
   await later.unmount()
+})
+
+test('a report from the background puts no finished cat away, the person’s message does', async ($, on) => {
+  const agents: AgentInfo[] = []
+  const clock = seat(on, agents)
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  const send = async (kind: 'composer' | 'task-notification' | 'peer' | 'scheduled-trigger', turnId: string) => {
+    await clock.advance(10)
+    await $.prompt.submit({ text: 'x', origin: { kind }, wait: false } as never)
+    await $.turn.start({ text: 'x', turnId })
+  }
+  const failed = { type: 'Box', key: 'rest-Explore' } as const
+
+  await send('composer', 't1')
+  agents.push({ ...SCOUT, status: 'failed' })
+  await $.turn.start({ text: 'go', turnId: 's1', agentId: 'a1' } as never)
+  await $.turn.complete({ text: '', answer: '', turnId: 's1', agentId: 'a1', reason: 'error' } as never)
+  await $.turn.complete({ text: '', answer: '', turnId: 't1', reason: 'answer' } as never)
+
+  await send('task-notification', 't2')
+  await send('peer', 't3')
+  await send('scheduled-trigger', 't3b')
+  const reported = await mountCards($, { ...PANE, surface: 'desktop' })
+  expect(await reported.find(failed)).toBeUndefined()
+  await reported.unmount()
+
+  await send('composer', 't4')
+  const asked = await mountCards($, { ...PANE, surface: 'desktop' })
+  expect(await asked.find(failed)).toBeDefined()
+  await asked.unmount()
 })
 
 test('nothing moves smoothly without end, and finished work rests', async () => {
