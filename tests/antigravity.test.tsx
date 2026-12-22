@@ -467,6 +467,28 @@ test('each limit tells when it is full again, and is read anew then', async ($, 
   expect(readings).toBe(before + 1)
 })
 
+test('while the switch is off nobody asks agy for the quota', async ($, on) => {
+  const at = Date.parse('2026-12-21T14:00:00Z')
+  agy(on, [result({ status: 'SUCCESS', response: 'ok' })], { now: at })
+  await $.tool.call(CALL)
+  await clock.settle()
+  const ui = await mountCards($, PANE)
+  await ui.press({ key: 'switch' })
+  const before = readings
+
+  // Past the reset that a reading was planned for, and at the end of a turn.
+  await clock.advance(61 * 60_000)
+  await $.turn.complete({ text: '', answer: '', turnId: 't1', reason: 'answer' } as never)
+  await clock.settle()
+  expect(readings).toBe(before)
+
+  // On again it asks at once, and plans the next reading.
+  await ui.press({ key: 'switch' })
+  await clock.settle()
+  expect(readings).toBe(before + 1)
+  await ui.unmount()
+})
+
 test('a picked model does the work and shows its own limits, until let go', async ($, on) => {
   const kept: Record<string, unknown> = {}
   const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })], kept)

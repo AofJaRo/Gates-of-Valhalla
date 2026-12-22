@@ -8,6 +8,8 @@ A panel for [Claude Code](https://claude.com/claude-code) where cat gods stand f
 
 ## Install
 
+The map needs the Claude Code desktop app; in a terminal the panel shows cards instead. Built and tested on Windows 11 with Claude Code 2.1.354. It uses Claude Code's hooks modules, so older versions may not load it. macOS and Linux have not been tested.
+
 At the prompt of a Claude Code terminal session:
 
 ```
@@ -20,9 +22,9 @@ From a shell:
 claude plugin install gates-of-valhalla --marketplace AofJaRo/Gates-of-Valhalla
 ```
 
-In the desktop app, click **+** next to the prompt box, then **Plugins**, then **Add marketplace** with `AofJaRo/Gates-of-Valhalla`, then **Add plugin**.
+In the desktop app, click **+** next to the prompt box, then **Plugins**, then **Add marketplace** with `AofJaRo/Gates-of-Valhalla`, then **Add plugin** for Gates of Valhalla.
 
-The panel opens by itself in new sessions. To open it again after closing it, type:
+Start a new session: the panel opens by itself. To open it again after closing it, type:
 
 ```
 /gates-of-valhalla
@@ -60,7 +62,7 @@ You can use these names in the chat. "Have Hermes look for it" adds a short note
 
 - **Thought bubble:** the kind of work and the step a cat is on.
 - **Coin:** the tokens it has used this turn.
-- **Click a cat:** opens its card, with the steps so far. Click again to close it.
+- **Click a cat:** opens its card, with its latest steps. Click again to close it. A sleeping cat with no work has no card.
 - **×n badge:** when an island is full, several cats of one god stand as one. Click it to go through their jobs one at a time.
 
 ![Finished work in the meadow, with ×4 badges and one job that stopped midway](docs/meadow.jpg)
@@ -69,7 +71,7 @@ The map needs the desktop app. Elsewhere the panel shows cards instead, and **Vi
 
 ### Tokens
 
-The count on Claude's card and on each subagent's card moves while they work. It is an estimate until each step ends. "Whole team" totals do not include Antigravity.
+The count on Claude's card and on each subagent's card moves while they work. It is an estimate until each step ends. "Claude team total" does not include Antigravity.
 
 ### Languages
 
@@ -79,13 +81,13 @@ On a narrow panel the map turns into a tall one.
 
 ## Team mode
 
-Off by default. While it is on, every message you type carries a note asking Claude to share suitable work among its subagents. Small jobs stay with Zeus. Each subagent starts without your conversation and has to read for itself, so this uses more of your quota.
+Off by default. Its paw switch is in the panel, above the map or the cards. While it is on, every message you type carries a note asking Claude to share suitable work among its subagents. Small jobs stay with Zeus. Each subagent starts without your conversation and has to read for itself, so this uses more of your quota.
 
 ## Google Antigravity (optional)
 
-Everything above works without it. To use Apollo, install the Antigravity command line tool (`agy`) and sign in to it yourself. The paw switch in the panel turns it on and off. It is on by default.
+Everything above works without it. To use Apollo, [install the Antigravity command line tool](https://antigravity.google/docs/cli/install) (`agy`) and sign in to it yourself with `agy login`. The Antigravity paw switch at the top of the panel turns it on and off. It is on by default.
 
-Claude then has three more tools:
+The mod gives Claude three more tools. They need `agy`, and they refuse to run while the switch is off:
 
 | Tool | What it does | What it may touch |
 |---|---|---|
@@ -95,7 +97,7 @@ Claude then has three more tools:
 
 None of the three may run commands or call MCP servers.
 
-Below the switch are the remaining Gemini limits and the time each one resets. They cover text models only. Pictures have a limit of their own that `agy` does not report, so the panel learns of it only when a picture is refused.
+Below the switch are the remaining Gemini limits and the time each one resets. If you pick a model that is not Gemini, they are the limits of those models instead. They cover text models only. Pictures have a limit of their own that `agy` does not report, so the panel learns of it only when a picture is refused.
 
 The model menu chooses the model for questions and edits. On **Automatic (by task)**, each kind of work uses its own default.
 
@@ -104,13 +106,10 @@ Runs of `agy` started from a command or a script get a cat too. Knowing when suc
 ## Privacy
 
 - The panel itself sends nothing anywhere. Your settings stay on your computer.
-- What Antigravity reads during a job goes to Google and counts against your Antigravity quota. Turn the paw switch off to prevent that.
-- While the switch is on, the panel runs `agy usage` and `agy models` to show your limits and models.
+- What Antigravity reads during a job goes to Google and counts against your Antigravity quota.
+- Turning the Antigravity switch off stops the three tools and any job they have under way. It does not stop `agy` itself: a command or script that starts `agy` still runs and still sends what it reads to Google.
+- While the switch is on, the panel runs `agy usage` and `agy models` to show your limits and models. While it is off, the panel runs neither.
 - To show runs started from commands, it reads the files `agy` keeps in `~/.gemini/antigravity-cli`.
-
-## Requirements
-
-Built and tested on Windows 11 with Claude Code 2.1.354. It uses Claude Code's hooks modules, so older versions may not load it. macOS and Linux have not been tested.
 
 ## Development
 

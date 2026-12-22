@@ -215,8 +215,15 @@ const planReading = ($: EngineInterface, left: Quota): void => {
   }
 }
 
-/** Asks agy what is left; it costs no tokens. What was known stays on a failure. */
+/**
+ * Asks agy what is left; it costs no tokens. What was known stays on a failure.
+ * Switched off, it asks nothing: switching on again does.
+ */
 const readQuota = async ($: EngineInterface): Promise<void> => {
+  if (!(await read($, isAntigravityOn))) {
+    return
+  }
+
   try {
     const { stdout } = await $.process.run(USAGE, { timeoutMs: 20_000 })
     const left = quotaOf(stdout, await $.clock.now())
