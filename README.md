@@ -1,10 +1,12 @@
 # Gates of Valhalla
 
+![Six cats dressed as gods walk over a meadow in the clouds, their weapons on their backs](docs/walk.webp)
+
 A panel for [Claude Code](https://claude.com/claude-code) where cat gods stand for the agents at work. Claude, its subagents and Google Antigravity each get a cat. The cats walk between floating islands as their work changes, so you can see at a glance who is doing what.
 
 ![The map in English: five cats at work on their islands, one asleep in the meadow](docs/map.jpg)
 
-*The pictures on this page are renderings of the panel with sample data.*
+*The moving picture is put together from the panel's own art. The others are renderings of the panel with sample data.*
 
 ## Install
 

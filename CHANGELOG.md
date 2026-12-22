@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.17.2 - 2026-12-22
+
+### Added
+
+- The plugin has an icon: the bolt of Zeus on a cat's head.
+- The README opens with a moving picture of the six cats.
+
 ## 1.17.1 - 2026-12-22
 
 ### Fixed
