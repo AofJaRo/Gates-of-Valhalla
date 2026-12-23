@@ -246,6 +246,22 @@ test('on the panel a woken cat walks, can be pressed on the way, and arrives', a
   // Any press draws the panel anew.
   await ui.press({ key: 'cat-main' })
   expect(await walks()).toBeGreaterThan(0)
+
+  // Another picture in the middle of a walk would make the cat jump.
+  const pictures = async () =>
+    ((await ui.findAll({ type: 'Svg' })) as { props?: { source?: string } }[])
+      .map(one => one.props?.source ?? '')
+      .filter(source => source.includes('@keyframes go{'))
+  const atFirst = await pictures()
+  await clock.advance(200)
+  await ui.press({ key: 'cat-main' })
+  expect(await pictures()).toEqual(atFirst)
+  // Put up anew, it goes on from where the cat is.
+  await ui.press({ key: 'view' })
+  await ui.press({ key: 'view' })
+  const again = await pictures()
+  expect(again.length).toBe(atFirst.length)
+  expect(again.every(source => source.includes('linear -200ms both'))).toBe(true)
   await ui.press({ key: 'cat-a1' })
   expect(await ui.find({ type: 'Text', text: /^find the config$/ })).toBeDefined()
 

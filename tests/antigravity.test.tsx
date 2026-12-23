@@ -1,7 +1,7 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import { paintsAgainAt } from '../hooks/antigravity'
-import { mountCards } from './cards'
+import { type Engine, mountCards } from './cards'
 
 const PANE = {
   plugin: 'gates-of-valhalla',
@@ -33,6 +33,8 @@ const result = (fields: object) =>
 let clock: ReturnType<typeof mock.clock>
 /** How often the quota was asked for. */
 let readings = 0
+/** While set, agy is killed before it has told a thing, as on a busy computer. */
+let isSilent = false
 
 /** Stands for agy: writes each piece, waiting where one is a promise. */
 const agy = (
@@ -49,12 +51,18 @@ const agy = (
   on('session.cwd', () => ({ value: kept.cwd === undefined ? 'C:\\work\\app' : String(kept.cwd) }))
   on('env.get', (_, e) => ({ value: e.name === 'USERPROFILE' ? 'C:\\Users\\me' : undefined }))
   readings = 0
-  on('process.run', (_, e) => ({
-    value: e.argv[1] === 'models' ? { exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false, stderr: '', stdout: 'gemini-4-neon-low\tGemini Neon (Low)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\n' } : { exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false, stderr: '', ...((readings += 1) && {}), stdout: JSON.stringify({ command: { data: { groups: [{ buckets: [
+  isSilent = false
+  on('process.run', (_, e) => {
+    if (isSilent) {
+      readings += e.argv[1] === 'usage' ? 1 : 0
+      throw new Error('timed out')
+    }
+
+    return { value: e.argv[1] === 'models' ? { exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false, stderr: '', stdout: 'gemini-4-neon-low\tGemini Neon (Low)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\n' } : { exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false, stderr: '', ...((readings += 1) && {}), stdout: JSON.stringify({ command: { data: { groups: [{ buckets: [
       { id: 'gemini-weekly', remaining_fraction: 0.81, reset_time: '2026-12-28T10:00:00Z' },
       { id: 'gemini-5h', remaining_fraction: 0.314, reset_time: '2026-12-21T15:00:00Z' },
-    ] }, { buckets: [{ id: '3p-5h', remaining_fraction: 1 }, { id: '3p-weekly', remaining_fraction: 0.97 }] }] } } }) },
-  }))
+    ] }, { buckets: [{ id: '3p-5h', remaining_fraction: 1 }, { id: '3p-weekly', remaining_fraction: 0.97 }] }] } } }) } }
+  })
   on('process.spawn', async function* (_, e) {
     started.push({ argv: e.argv, input: e.input })
 
@@ -462,6 +470,220 @@ test('each limit tells when it is full again, and is read anew then', async ($, 
 
   const before = readings
   await clock.advance(59 * 60_000)
+  expect(readings).toBe(before)
+  await clock.advance(2 * 60_000)
+  expect(readings).toBe(before + 1)
+})
+
+const startSession = async ($: Engine, on: On) => {
+  on('command.register', () => ({ value: { command: 'gates-of-valhalla' } }))
+  on('tool.register', () => ({ value: { tool: CALL.tool } }))
+  on('ui.close', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await clock.settle()
+}
+const UNREAD = { type: 'Text', text: /^อ่านโควต้าไม่ได้$/ } as const
+const FIVE_HOURS = { type: 'Text', text: /^31%$/ } as const
+
+test('a reading that fails as the session starts is said, and made up for by itself', async ($, on) => {
+  agy(on, [])
+  isSilent = true
+  await startSession($, on)
+
+  for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
+    const ui = await mountCards($, { ...PANE, surface })
+    expect(await ui.find(UNREAD)).toBeDefined()
+    expect(await ui.find({ type: 'Button', key: 'read-quota' })).toBeDefined()
+    expect(await ui.find({ type: 'Select', key: 'model' })).toBeUndefined()
+    await ui.unmount()
+  }
+
+  isSilent = false
+  await clock.advance(15_000)
+  await clock.settle()
+  const ui = await mountCards($, PANE)
+  expect(await ui.find(FIVE_HOURS)).toBeDefined()
+  expect(await ui.find(UNREAD)).toBeUndefined()
+  expect(await ui.find({ type: 'Select', key: 'model' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a chat takes over what agy told another a moment ago, and asks when that is old', async ($, on) => {
+  const at = Date.parse('2026-12-21T14:00:00Z')
+  const told = (readAt: number) => ({
+    left: { readAt, fiveHour: 0.31, weekly: 0.81, fiveHourResetsAt: at + 3_600_000 },
+    models: [{ id: 'gemini-4-neon-low', label: 'Gemini Neon (Low)' }],
+  })
+  const kept: Record<string, unknown> = { now: at, 'agyTold-1': told(at - 60_000), antigravityModel: 'gemini-gone' }
+  agy(on, [], kept)
+  await startSession($, on)
+  expect(readings).toBe(0)
+  const ui = await mountCards($, PANE)
+  expect(await ui.find(FIVE_HOURS)).toBeDefined()
+  const select = (await ui.find({ type: 'Select', key: 'model' })) as { props?: { value?: string } } | undefined
+  expect(select).toBeDefined()
+  // The model once picked is not among them.
+  expect(select?.props?.value).toBe('')
+
+  // It is read anew at the reset, as one's own reading is, and handed on.
+  await clock.advance(61 * 60_000)
+  await clock.settle()
+  expect(readings).toBe(1)
+  await ui.unmount()
+  const start = { cwd: '/', surface: 'desktop', isInteractive: true } as const
+  await clock.advance(60_000)
+  await $.session.start(start)
+  await clock.settle()
+  expect(readings).toBe(1)
+
+  await clock.advance(11 * 60_000)
+  await $.session.start(start)
+  await clock.settle()
+  expect(readings).toBe(2)
+})
+
+test('what agy told before a reset is not taken over after it', async ($, on) => {
+  const reset = Date.parse('2026-12-21T15:00:00Z')
+  const kept = (now: number) => ({
+    now,
+    'agyTold-1': {
+      left: { readAt: reset - 300_000, fiveHour: 0, weekly: 0.81, fiveHourResetsAt: reset, weeklyResetsAt: reset + 9e8 },
+      models: [{ id: 'gemini-4-neon-low', label: 'Gemini Neon (Low)' }],
+    },
+  })
+  // agy needs a moment after it: then the reading comes at the end of that.
+  agy(on, [], kept(reset + 10_000))
+  await startSession($, on)
+  expect(readings).toBe(0)
+  await clock.advance(19_000)
+  expect(readings).toBe(0)
+  await clock.advance(2000)
+  expect(readings).toBe(1)
+})
+
+test('after that moment a new chat asks at once', async ($, on) => {
+  const reset = Date.parse('2026-12-21T15:00:00Z')
+  agy(on, [], {
+    now: reset + 120_000,
+    'agyTold-1': {
+      left: { readAt: reset - 300_000, fiveHour: 0, weekly: 0.81, fiveHourResetsAt: reset, weeklyResetsAt: reset + 9e8 },
+      models: [{ id: 'gemini-4-neon-low', label: 'Gemini Neon (Low)' }],
+    },
+  })
+  await startSession($, on)
+  expect(readings).toBe(1)
+})
+
+test('what another version kept of agy is no answer', async ($, on) => {
+  agy(on, [], { 'agyTold-1': { left: {}, models: 'x' } })
+  await startSession($, on)
+  expect(readings).toBe(1)
+})
+
+test('the panel is opened before the slow part of the start', async ($, on) => {
+  const order: string[] = []
+  mock.clock(on)
+  mock.store(on)
+  on('agent.list', () => ({ value: [] }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('command.register', () => ({ value: { command: 'gates-of-valhalla' } }))
+  on('tool.register', async (_, e) => {
+    for (let i = 0; i < 100; i += 1) {
+      await Promise.resolve()
+    }
+    order.push(e.name)
+
+    return { value: { tool: CALL.tool } }
+  })
+  on('ui.close', () => ({ value: undefined }))
+  on('ui.open', () => {
+    order.push('panel')
+
+    return { value: { isPlaced: true } }
+  })
+  // What the engine does next, the first turn after it, finds the tools there.
+  on('session.start', (_, e) => {
+    order.push('next')
+
+    return { cwd: e.cwd }
+  })
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(order[0]).toBe('panel')
+  expect(order.at(-1)).toBe('next')
+  expect(order.slice(1, -1).sort()).toEqual(['antigravity_edit', 'antigravity_image', 'ask_antigravity'])
+})
+
+test('agy is not asked for ever: after a few tries the end of a turn asks again', async ($, on) => {
+  agy(on, [])
+  isSilent = true
+  await startSession($, on)
+  await clock.advance(60 * 60_000)
+  await clock.settle()
+  expect(readings).toBe(4)
+
+  const endTurn = async () => {
+    await $.turn.complete({ text: '', answer: '', turnId: 't1', reason: 'answer' } as never)
+    await clock.settle()
+  }
+  await endTurn()
+  expect(readings).toBe(5)
+  // The one just made was no better: the next turn does not ask at once.
+  await endTurn()
+  expect(readings).toBe(5)
+
+  isSilent = false
+  await clock.advance(15_000)
+  await clock.settle()
+  const ui = await mountCards($, PANE)
+  expect(await ui.find(FIVE_HOURS)).toBeDefined()
+  await ui.unmount()
+})
+
+test('the person can have the quota read again at once', async ($, on) => {
+  agy(on, [])
+  isSilent = true
+  await startSession($, on)
+  const ui = await mountCards($, PANE)
+  isSilent = false
+  await ui.press({ key: 'read-quota' })
+  await clock.settle()
+  expect(await ui.find(FIVE_HOURS)).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'read-quota' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('switched off, no further try is made', async ($, on) => {
+  agy(on, [])
+  isSilent = true
+  await startSession($, on)
+  const ui = await mountCards($, PANE)
+  await ui.press({ key: 'switch' })
+  await clock.advance(60 * 60_000)
+  await clock.settle()
+  expect(readings).toBe(1)
+  expect(await ui.find(UNREAD)).toBeUndefined()
+  await ui.unmount()
+})
+
+test('limits once read stay on show when a later reading fails', async ($, on) => {
+  agy(on, [result({ status: 'SUCCESS', response: 'ok' })], { now: Date.parse('2026-12-21T14:00:00Z') })
+  await startSession($, on)
+  isSilent = true
+  await $.tool.call(CALL)
+  await clock.settle()
+  const ui = await mountCards($, PANE)
+  expect(await ui.find(FIVE_HOURS)).toBeDefined()
+  expect(await ui.find(UNREAD)).toBeUndefined()
+  await ui.unmount()
+
+  // The reading after the reset at 15:00 still comes, though every try before it failed.
+  await clock.advance(10 * 60_000)
+  await clock.settle()
+  const before = readings
+  isSilent = false
+  await clock.advance(49 * 60_000)
   expect(readings).toBe(before)
   await clock.advance(2 * 60_000)
   expect(readings).toBe(before + 1)

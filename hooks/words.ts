@@ -88,6 +88,9 @@ export type Words = {
   week: string
   painting: string
   usedUp: string
+  readingQuota: string
+  quotaUnread: string
+  readAgain: string
 
   lasted: (minutes: number, seconds: number) => string
   tokens: (count: string) => string
@@ -202,6 +205,9 @@ const th: Words = {
   week: 'ข้อความ · สัปดาห์',
   painting: 'วาดภาพ',
   usedUp: 'หมด',
+  readingQuota: 'กำลังอ่านโควต้า…',
+  quotaUnread: 'อ่านโควต้าไม่ได้',
+  readAgain: 'ลองใหม่',
 
   lasted: (minutes, seconds) =>
     minutes === 0 ? `${seconds} วิ` : `${minutes} นาที ${seconds} วิ`,
@@ -314,6 +320,9 @@ const en: Words = {
   week: 'Text · week',
   painting: 'Pictures',
   usedUp: 'Used up',
+  readingQuota: 'Reading the quota…',
+  quotaUnread: 'Quota could not be read',
+  readAgain: 'Try again',
 
   lasted: (minutes, seconds) =>
     minutes === 0 ? `${seconds}s` : `${minutes}m ${seconds}s`,
@@ -423,6 +432,9 @@ const ja: Words = {
   week: 'テキスト 週',
   painting: '画像',
   usedUp: '上限到達',
+  readingQuota: '残量を確認中…',
+  quotaUnread: '残量を取得できません',
+  readAgain: '再試行',
 
   lasted: (minutes, seconds) =>
     minutes === 0 ? `${seconds}秒` : `${minutes}分${seconds}秒`,
@@ -532,6 +544,9 @@ const zh: Words = {
   week: '文本 · 每周',
   painting: '绘图',
   usedUp: '已用完',
+  readingQuota: '正在读取额度…',
+  quotaUnread: '无法读取额度',
+  readAgain: '重试',
 
   lasted: (minutes, seconds) =>
     minutes === 0 ? `${seconds}秒` : `${minutes}分${seconds}秒`,
@@ -641,6 +656,9 @@ const ko: Words = {
   week: '텍스트 · 1주',
   painting: '그림',
   usedUp: '소진됨',
+  readingQuota: '한도 확인 중…',
+  quotaUnread: '한도를 읽을 수 없음',
+  readAgain: '다시 시도',
 
   lasted: (minutes, seconds) =>
     minutes === 0 ? `${seconds}초` : `${minutes}분 ${seconds}초`,

@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.17.4 - 2026-12-23
+
+### Fixed
+
+- Walking cats no longer jump back and forth. The panel used to load the picture of a walk again each time anything in it changed, such as the token count.
+
+### Changed
+
+- The panel opens before the plugin does the slower part of its start, so it shows sooner when you open or switch chats.
+- Chats share what `agy` last told about the quota and the models. One opened within ten minutes of that no longer runs `agy` for it.
+
+## 1.17.3 - 2026-12-23
+
+### Fixed
+
+- The quota bars and the model list no longer stay away for the whole session when `agy` is slow to answer at the start. The panel tries again after 15 seconds, 1 minute and 5 minutes, and later when a turn ends.
+
+### Added
+
+- While there is no quota to show, the panel says whether it is being read or could not be read, with a button to try again.
+
 ## 1.17.2 - 2026-12-22
 
 ### Added

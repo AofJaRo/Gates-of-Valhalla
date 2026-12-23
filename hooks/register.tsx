@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, PromptOrigin, Register } from 'claude-code'
 
-import type { Answer, Guest, Language, Quota, View } from '../types'
+import type { Answer, Guest, Inquiry, Language, Model, Quota, View } from '../types'
 import {
   type AgyEvent,
   JOBS,
@@ -61,7 +61,7 @@ const MAX_ANSWER = 60_000
 /** Among the unfolded: the work of the turns before. */
 const EARLIER = 'earlier'
 const PICTURES = 'antigravity-images'
-/** How old the quota on show may grow before a turn's end reads it again. */
+/** How long after agy was last asked a turn's end asks it again. */
 const QUOTA_LASTS = 10 * 60_000
 /** The tools a command may start agy through, by itself or in a script. */
 const SHELLS = new Set(['Bash', 'PowerShell', 'Monitor', 'mcp__terminal__run_in_terminal'])
@@ -146,12 +146,19 @@ const AFTER_WALK = 40
 const unfolded = atom({ plugin: 'gates-of-valhalla', key: 'unfolded' } as const, [])
 
 const quota = atom({ plugin: 'gates-of-valhalla', key: 'quota' } as const, null)
+const inquiry = atom(
+  { plugin: 'gates-of-valhalla', key: 'inquiry' } as const,
+  'none' as Inquiry,
+)
 const painting = atom(
   { plugin: 'gates-of-valhalla', key: 'paintsAgainAt' } as const,
   null,
 )
 const KEPT_PAINTING = 'paintsAgainAt'
 const reading = atom({ plugin: 'gates-of-valhalla', key: 'reading' } as const, '')
+/** What agy last told any of the chats, for the others: asking it takes seconds. */
+const KEPT_TOLD = 'agyTold-1'
+type Told = { left: Quota; models: Model[] }
 
 const leadIn = (words: Words): Member => ({
   id: MAIN,
@@ -195,46 +202,46 @@ const memberOfGuest = (guest: Guest, words: Words): Member => ({
   hasTranscript: false,
 })
 
-/** agy may take a moment to count anew after a reset. */
-const AFTER_RESET = 30_000
-/** The one reading planned for the next reset. */
-const planned = { cancel: () => {} }
+const isTold = (kept: unknown): kept is Told => {
+  const { left, models } = (kept ?? {}) as Partial<Told>
 
-/** Reads the quota again once the next of its limits is full. */
-const planReading = ($: EngineInterface, left: Quota): void => {
-  const resets = [left, left.others]
-    .flatMap(one => [one?.fiveHourResetsAt, one?.weeklyResetsAt])
-    .filter(
-    at => at !== undefined && at > left.readAt,
-  ) as number[]
-  planned.cancel()
-
-  if (resets.length > 0) {
-    const wait = Math.min(...resets) - left.readAt + AFTER_RESET
-    const timer = $.clock.after(wait, () => void readQuota($))
-    planned.cancel = () => timer.cancel()
-  }
+  return typeof left?.readAt === 'number' && Array.isArray(models) && models.length > 0
 }
 
-/**
- * Asks agy what is left; it costs no tokens. What was known stays on a failure.
- * Switched off, it asks nothing: switching on again does.
- */
-const readQuota = async ($: EngineInterface): Promise<void> => {
-  if (!(await read($, isAntigravityOn))) {
-    return
-  }
+/** agy may take a moment to count anew after a reset. */
+const AFTER_RESET = 30_000
+/** How long to wait before each further try, when agy told nothing. */
+const TRY_AGAIN = [15_000, 60_000, 5 * 60_000]
+/** What this copy of the mod knows of its own asking; a reload starts it anew. */
+const asked = { at: 0, hasModels: false, cancelNext: () => {} }
 
+const askNext = ($: EngineInterface, wait: number, tries: number): void => {
+  const timer = $.clock.after(wait, () => void askAgy($, tries))
+  asked.cancelNext = () => timer.cancel()
+}
+
+/** How long until the next of the limits is full. */
+const untilReset = (left: Quota, now: number): number | undefined => {
+  const waits = [left, left.others]
+    .flatMap(one => [one?.fiveHourResetsAt, one?.weeklyResetsAt])
+    .flatMap(at => (at !== undefined && at > now ? [at - now] : []))
+
+  return waits.length > 0 ? Math.min(...waits) : undefined
+}
+
+const readQuota = async ($: EngineInterface): Promise<Quota | undefined> => {
   try {
     const { stdout } = await $.process.run(USAGE, { timeoutMs: 20_000 })
     const left = quotaOf(stdout, await $.clock.now())
 
     if (left !== undefined) {
       await update($, quota, () => left)
-      planReading($, left)
     }
+
+    return left
   } catch {
-    // Not installed, signed out or offline: the job itself will say so.
+    // Not installed, signed out, offline, or too slow on a busy computer.
+    return undefined
   }
 }
 
@@ -263,18 +270,94 @@ const learnPainting = async (
   }
 }
 
-/** Learns which models there are; one picked that is gone is let go. */
+/** One picked that is gone is let go. */
+const knowModels = async ($: EngineInterface, known: Model[]): Promise<void> => {
+  asked.hasModels = true
+  await update($, models, () => known)
+  await update($, pick, was => (known.some(one => one.id === was) ? was : ''))
+}
+
+/** Learns which models there are. */
 const readModels = async ($: EngineInterface): Promise<void> => {
   try {
     const { stdout } = await $.process.run(MODELS, { timeoutMs: 20_000 })
     const known = modelsOf(stdout)
 
     if (known.length > 0) {
-      await update($, models, () => known)
-      await update($, pick, was => (known.some(one => one.id === was) ? was : ''))
+      await knowModels($, known)
     }
   } catch {
-    // As with the quota: the job itself will say what is wrong.
+    // As with the quota.
+  }
+}
+
+/**
+ * Asks agy what is left, and which models there are until it has told; neither
+ * costs tokens. What was known stays on a failure, and a few more tries follow.
+ * Switched off, it asks nothing: switching on again does.
+ */
+const askAgy = async ($: EngineInterface, tries = 0): Promise<void> => {
+  try {
+    if (!(await read($, isAntigravityOn))) {
+      return
+    }
+
+    asked.at = await $.clock.now()
+    await update($, inquiry, () => 'under way')
+    const [left] = await Promise.all([readQuota($), asked.hasModels ? undefined : readModels($)])
+    await update($, inquiry, () => (left === undefined ? 'failed' : 'none'))
+
+    const hasTold = left !== undefined && asked.hasModels
+    const again = hasTold ? undefined : TRY_AGAIN[tries]
+    // The limits on show, be they of an earlier reading, are out of date at their reset.
+    const known = await read($, quota)
+    const reset = known ? untilReset(known, await $.clock.now()) : undefined
+    asked.cancelNext()
+
+    if (again !== undefined) {
+      askNext($, again, tries + 1)
+    } else if (reset !== undefined) {
+      askNext($, reset + AFTER_RESET, 0)
+    }
+
+    if (hasTold) {
+      await $.store.set(KEPT_TOLD, { left, models: await read($, models) } satisfies Told)
+    }
+  } catch {
+    // Unloaded while agy was answering: the copy that follows asks for itself.
+  }
+}
+
+/** Takes over what agy told another chat a moment ago; else asks it. */
+const catchUp = async ($: EngineInterface): Promise<void> => {
+  try {
+    const told = await $.store.get(KEPT_TOLD)
+    const now = await $.clock.now()
+
+    if (!isTold(told) || !(await read($, isAntigravityOn))) {
+      return void askAgy($)
+    }
+
+    const { readAt } = told.left
+    // From when it was read, not from now: a reset since then has made it untrue.
+    const lasts = (untilReset(told.left, readAt) ?? Infinity) + AFTER_RESET
+    const age = now - readAt
+
+    if (age < 0 || age > QUOTA_LASTS || age >= lasts) {
+      return void askAgy($)
+    }
+
+    asked.at = readAt
+    await update($, quota, () => told.left)
+    await knowModels($, told.models)
+    await update($, inquiry, () => 'none')
+    asked.cancelNext()
+
+    if (lasts < Infinity) {
+      askNext($, lasts - age, 0)
+    }
+  } catch {
+    // Unloaded meanwhile, as when asking.
   }
 }
 
@@ -473,7 +556,7 @@ const lookOnce = async ($: EngineInterface, lookout: Lookout): Promise<boolean> 
   for (const conversation of [...followed.keys()]) {
     if (await follow($, lookout, conversation)) {
       followed.delete(conversation)
-      void readQuota($)
+      void askAgy($)
     }
   }
 
@@ -616,45 +699,30 @@ export const register: Register = on => {
   const called = new Set<string>()
 
   on('session.start', async ($, e, next) => {
-    const spoken = languageOf(await $.store.get(KEPT_LANGUAGE))
+    const kept = [KEPT_LANGUAGE, KEPT_VIEW, KEPT_TEAM, KEPT_PAINTING, KEPT, KEPT_PICK] as const
+    const [tongue, viewed, isTeam, again, isOn, picked] = await Promise.all(
+      kept.map(key => $.store.get(key)),
+    )
+    const spoken = languageOf(tongue)
     const words = WORDS[spoken]
-    await update($, language, () => spoken)
-    const viewed: View = (await $.store.get(KEPT_VIEW)) === 'cards' ? 'cards' : 'map'
-    await update($, view, () => viewed)
-    const isTeam = (await $.store.get(KEPT_TEAM)) === true
-    await update($, isTeamMode, () => isTeam)
-    await $.command.register({
-      name: 'gates-of-valhalla',
-      description: words.command,
-    })
-    for (const job of JOBS) {
-      await $.tool.register({
-        name: job.name,
-        title: words.jobs[job.work],
-        description: job.description,
-        inputSchema: {
-          type: 'object',
-          properties: {
-            prompt: { type: 'string', description: 'The whole task.' },
-            description: {
-              type: 'string',
-              description: 'The task in 3 to 6 words, shown to the person.',
-            },
-            model: {
-              type: 'string',
-              description: `A model id as \`agy models\` lists it. Give one only when the person names a model in the chat. Default: ${job.model}.${job.work === 'image' ? '' : ' A model the person picked in the side panel goes before either.'}`,
-            },
-          },
-          required: ['prompt', 'description'],
-        },
-        ...(job.work === 'edit' ? {} : { isConcurrencySafe: true as const }),
-        searchHint: job.searchHint,
-      })
-    }
-    // A reload ends the processes of the copy before it.
     const past = await read($, guests)
     const now = await $.clock.now()
-    await update($, activities, all => endGuests(all, past, now))
+    const paints = Number(again ?? 0)
+    await Promise.all([
+      update($, language, () => spoken),
+      update($, view, () => (viewed === 'cards' ? 'cards' : 'map')),
+      update($, isTeamMode, () => isTeam === true),
+      update($, isAntigravityOn, () => isOn !== false),
+      update($, pick, () => (typeof picked === 'string' ? picked : '')),
+      // A reload ends the processes of the copy before it.
+      update($, activities, all => endGuests(all, past, now)),
+      paints > now ? holdPainting($, paints, now) : update($, painting, () => null),
+    ])
+    // The panel comes first: what follows takes several times as long.
+    void $.ui.open({ id: PANE, title: words.title })
+    // Version 0.3 kept the switch in a pane of its own, which a reload leaves open.
+    void $.ui.close({ id: 'antigravity-switch' })
+    void catchUp($)
     // Runs that commands began go on through a reload: take them up again.
     const going = past.filter(one => one.run !== undefined && one.answer === undefined)
 
@@ -664,25 +732,33 @@ export const register: Register = on => {
       void lookOut($, lookout)
     }
 
-    const again = Number((await $.store.get(KEPT_PAINTING)) ?? 0)
-
-    if (again > now) {
-      await holdPainting($, again, now)
-    } else {
-      await update($, painting, () => null)
-    }
-
-    const isOn = (await $.store.get(KEPT)) !== false
-    await update($, isAntigravityOn, () => isOn)
-    const picked = await $.store.get(KEPT_PICK)
-    await update($, pick, () => (typeof picked === 'string' ? picked : ''))
-    if (isOn) {
-      void readQuota($)
-      void readModels($)
-    }
-    // Version 0.3 kept the switch in a pane of its own, which a reload leaves open.
-    void $.ui.close({ id: 'antigravity-switch' })
-    void $.ui.open({ id: PANE, title: words.title })
+    await Promise.all([
+      $.command.register({ name: 'gates-of-valhalla', description: words.command }),
+      ...JOBS.map(job =>
+        $.tool.register({
+          name: job.name,
+          title: words.jobs[job.work],
+          description: job.description,
+          inputSchema: {
+            type: 'object',
+            properties: {
+              prompt: { type: 'string', description: 'The whole task.' },
+              description: {
+                type: 'string',
+                description: 'The task in 3 to 6 words, shown to the person.',
+              },
+              model: {
+                type: 'string',
+                description: `A model id as \`agy models\` lists it. Give one only when the person names a model in the chat. Default: ${job.model}.${job.work === 'image' ? '' : ' A model the person picked in the side panel goes before either.'}`,
+              },
+            },
+            required: ['prompt', 'description'],
+          },
+          ...(job.work === 'edit' ? {} : { isConcurrencySafe: true as const }),
+          searchHint: job.searchHint,
+        }),
+      ),
+    ])
 
     return next(e)
   })
@@ -731,10 +807,9 @@ export const register: Register = on => {
     await update($, activities, all =>
       endGuests(endTurn(all, loop, { isAnswered, now }), seated, now, loop),
     )
-    const known = await read($, quota)
 
-    if (known && loop === MAIN && now - known.readAt > QUOTA_LASTS) {
-      void readQuota($)
+    if (loop === MAIN && now - asked.at > QUOTA_LASTS) {
+      void catchUp($)
     }
 
     return next(e)
@@ -1090,7 +1165,7 @@ export const register: Register = on => {
         { isAnswered: isSuccess, now },
       ),
     )
-    void readQuota($)
+    void askAgy($)
 
     if (job.work === 'image') {
       await learnPainting($, outcome, now)
@@ -1137,6 +1212,7 @@ export const register: Register = on => {
     const visitors = await read($, guests)
     const shown = await read($, reading)
     const left = await read($, quota)
+    const asking = await read($, inquiry)
     const paints = await read($, painting)
     const offered = await read($, models)
     const picked = await read($, pick)
@@ -1178,8 +1254,8 @@ export const register: Register = on => {
       const isOnNow = await read($, isAntigravityOn)
 
       if (isOnNow) {
-        void readQuota($)
-        void readModels($)
+        asked.hasModels = false
+        void askAgy($)
       } else {
         stops.forEach(stop => stop())
       }
@@ -1275,6 +1351,8 @@ export const register: Register = on => {
         jobs: visitors.filter(one => all[one.id]?.phase === 'working').length,
         onFlip,
         ...(left === null ? {} : { quota: limitsFor(left, picked) }),
+        inquiry: asking,
+        onReadQuota: () => askAgy($),
         ...(paints !== null && paints > now ? { paintsAgainAt: paints } : {}),
         models: offered,
         pick: picked,

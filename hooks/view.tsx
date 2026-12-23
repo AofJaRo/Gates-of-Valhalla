@@ -1,6 +1,16 @@
 import type { AgentStatus, Elements, RenderElement } from 'claude-code'
 
-import type { Activity, Answer, Language, Limits, Log, Model, Spent, Step } from '../types'
+import type {
+  Activity,
+  Answer,
+  Inquiry,
+  Language,
+  Limits,
+  Log,
+  Model,
+  Spent,
+  Step,
+} from '../types'
 import { landOf } from './art/land'
 import { colorOf, sceneOf } from './cast'
 import { ANTIGRAVITY, catOf, tradeOf } from './cats'
@@ -29,7 +39,7 @@ import {
   tabletOf,
   trailOf,
 } from './trim'
-import type { Seat, Stander } from './walk'
+import type { Seat, Stander, Walk } from './walk'
 import { LANGUAGES, WORDS, type Words, languageOf } from './words'
 
 /** Whoever sits at a desk: Claude, a subagent, or a guest. */
@@ -73,6 +83,8 @@ export type Office = {
     jobs: number
     /** Of the family the picked model belongs to. */
     quota?: Limits
+    inquiry: Inquiry
+    onReadQuota: () => unknown
     /** There while Antigravity refuses to paint. */
     paintsAgainAt?: number
     onFlip: () => unknown
@@ -151,6 +163,16 @@ const rowsOf = (pixels: number): number => pixels / 20
 
 // A column of its width is one digit of that text: eight pixels, or a little over.
 const columnsOf = (pixels: number): number => pixels / 8
+
+/**
+ * The picture of each walk under way. It moves by itself: another one put in its
+ * place, for one more token counted, would make the cat jump. Whatever takes the
+ * map off the panel forgets them: a picture put up anew starts from its beginning.
+ */
+let underWay = new WeakMap<Walk, { mark: string } & ReturnType<typeof walkerOf>>()
+const forgetWalks = (): void => {
+  underWay = new WeakMap()
+}
 
 /** As tall as a thought may be, by the lines of its detail; a shorter one hangs at its foot. */
 const THOUGHT = { 1: 46, 2: 64 }
@@ -273,6 +295,7 @@ export const drawAnswer = (
   const pose: Pose = answer.isSuccess ? 'done' : 'failed'
   const tone = ALARMS[pose] ?? coat
   const cost = costOf({ member, activity }, words)
+  forgetWalks()
 
   return (
     <Box flexDirection="column" gap="md">
@@ -937,14 +960,23 @@ export const drawOffice = (
       }
 
       const name = `${clip(card ? nameOf(cards) : words.cats[tradeOf(type)].name)}${times(cards.length)}`
-      const drawn = walkerOf(
-        type,
-        name,
-        { lasts: walk.lasts, way: walk.way.map(pixels) },
-        size,
-        now - walk.startedAt,
-        card && thoughtOf(card, words)?.title,
-      )
+      const mark = `${key} ${name} ${scale}`
+      const before = underWay.get(walk)
+      const drawn =
+        before?.mark === mark
+          ? before
+          : {
+              mark,
+              ...walkerOf(
+                type,
+                name,
+                { lasts: walk.lasts, way: walk.way.map(pixels) },
+                size,
+                now - walk.startedAt,
+                card && thoughtOf(card, words)?.title,
+              ),
+            }
+      underWay.set(walk, drawn)
       const picture = (
         <Box flexShrink={0} minHeight={rowsOf(drawn.height)}>
           <Svg source={drawn.source} alt={name} width={drawn.width} height={drawn.height} />
@@ -1131,9 +1163,15 @@ export const drawOffice = (
     </Box>
   )
 
-  const { isOn, quota, paintsAgainAt, onFlip, models, pick, onPick } = antigravity
+  const { isOn, quota, inquiry, onReadQuota, paintsAgainAt, onFlip, models, pick, onPick } =
+    antigravity
   const everyone = [lead, ...team]
   const isMap = map?.isOn === true && Svg !== undefined
+
+  if (map?.isOn === false) {
+    forgetWalks()
+  }
+
   // Beside the cards the count stands under the team's own heading.
   const counted = isMap ? everyone : team
   const calling = counted.filter(({ pose }) => needsLook(pose)).length
@@ -1243,6 +1281,16 @@ export const drawOffice = (
           </Box>
         ) : (
           levels
+        )}
+        {isOn && !quota && inquiry !== 'none' && (
+          <Box justifyContent="space-between" alignItems="center" gap="xs">
+            <Text size="caption" dimColor wrap="truncate-end">
+              {inquiry === 'failed' ? words.quotaUnread : words.readingQuota}
+            </Text>
+            {inquiry === 'failed' && (
+              <Button key="read-quota" label={words.readAgain} onPress={onReadQuota} />
+            )}
+          </Box>
         )}
         {isOn && paintsAgainAt !== undefined && (
           <Box justifyContent="space-between" gap="xs">

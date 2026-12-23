@@ -69,6 +69,9 @@ export type Limits = {
 /** The Gemini models' limits, and those the models of others share. */
 export type Quota = Limits & { readAt: number; others?: Limits }
 
+/** Where the latest reading of the limits stands. */
+export type Inquiry = 'none' | 'under way' | 'failed'
+
 /** One model `agy models` lists. */
 export type Model = { id: string; label: string }
 
@@ -108,6 +111,7 @@ declare module 'claude-code' {
       /** The finished cards whose steps the person has unfolded. */
       unfolded: string[]
       quota: Quota | null
+      inquiry: Inquiry
       /** When pictures can be painted again; null while nothing speaks against it. */
       paintsAgainAt: number | null
       /** The models on offer; none until agy has told. */

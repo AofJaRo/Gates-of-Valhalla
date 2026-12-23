@@ -3,7 +3,7 @@ import type { test } from 'claude-code/testing'
 import { WORDS } from '../hooks/words'
 
 type Body = Extract<Parameters<typeof test>[1], (...args: never) => unknown>
-type Engine = Parameters<Body>[0]
+export type Engine = Parameters<Body>[0]
 
 const ASKS_FOR_CARDS = Object.values(WORDS).map(words => words.showCards)
 

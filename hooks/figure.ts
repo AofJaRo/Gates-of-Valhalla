@@ -96,9 +96,9 @@ const line = (y: number, text: string): string =>
 
 /**
  * A cat on its way, as one picture as large as the way: it moves by itself, so
- * the panel is drawn once at the start and once at the end. The app may set the
- * picture up anew in between, which would start the walk over: each drawing
- * tells how much of it is `gone`. Lengths are in pixels, `size` of them to one
+ * the panel is drawn once at the start and once at the end. One that is first
+ * drawn later, as when the panel changes its width, tells how much of the walk
+ * is `gone`. Lengths are in pixels, `size` of them to one
  * unit of the figure. What it is off to do, its `errand`, goes over its head.
  */
 export const walkerOf = (
