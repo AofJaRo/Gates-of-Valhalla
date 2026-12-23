@@ -127,6 +127,49 @@ test('agy inside a script gets its cat, and the cat outlives the turn', async ($
   await ui.unmount()
 })
 
+test('what waits for the walks to be over goes with the next news of a run', async ($, on) => {
+  const { runs, clock } = disk(on)
+  const ends = new Map<string, () => void>()
+  on('tool.call', async (_, e) => {
+    await new Promise<void>(resolve => ends.set(e.tool_use_id!, resolve))
+
+    return { result: {} } as never
+  })
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns: 82 } } as never)
+  /** The picture of the lead's walk: another one once it is sent elsewhere. */
+  const walk = async () =>
+    (await ui.findAll({ type: 'Svg' }))
+      .filter(({ props }) => props.alt === 'ซุส')
+      .map(({ props }) => String(props.source))
+      .find(source => source.includes('@keyframes go{'))
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  const command = $.tool.call({ tool: 'Bash', tool_use_id: 'u1', command: 'node paint.mjs' } as never)
+  await clock.advance(100)
+  runs.set('new', { isLive: true, text: rowsOf(asked('วาดแมว')) })
+  await clock.advance(6900)
+
+  // Just before the next look the lead sets off to read, and is done long before it is there.
+  const read = $.tool.call({ tool: 'Read', tool_use_id: 'u2', file_path: 'a.md' } as never)
+  await clock.advance(100)
+  ends.get('u2')!()
+  await read
+  await clock.settle()
+  const toRead = await walk()
+  expect(toRead).toBeDefined()
+  // To another island, so that the lead's seat stays as it is.
+  const search = calls({ name: 'search_web', args: { query: 'cats' } })
+  runs.set('new', { isLive: true, text: rowsOf(asked('วาดแมว'), search) })
+  await clock.advance(600)
+  const back = await walk()
+  expect(back).toBeDefined()
+  expect(back === toRead).toBe(false)
+  runs.set('new', { isLive: false, text: rowsOf(asked('วาดแมว'), said('เสร็จ')) })
+  ends.get('u1')!()
+  await command
+  await clock.advance(5000)
+  await ui.unmount()
+})
+
 test('where a lock can be read while agy lives, a run is over once it is silent', async ($, on) => {
   const { runs, clock } = disk(on, true, [], undefined, false)
   on('tool.call', () => ({ result: {} }))

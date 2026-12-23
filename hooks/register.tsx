@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, PromptOrigin, Register } from 'claude-code'
 
-import type { Answer, Guest, Inquiry, Language, Model, Quota, View } from '../types'
+import type { Activities, Answer, Guest, Inquiry, Language, Model, Quota, Spent, View } from '../types'
 import {
   type AgyEvent,
   JOBS,
@@ -52,7 +52,7 @@ import {
   forgetWalks,
 } from './view'
 import type { Realm } from './map'
-import { type Ground, type Seat, isWalking, settle } from './walk'
+import { type Ground, type Seat, isWalking, lastArrival, settle } from './walk'
 import { WORDS, type Words, languageOf } from './words'
 
 const PANE = 'gates-of-valhalla'
@@ -149,6 +149,8 @@ const arrivals = atom({ plugin: 'gates-of-valhalla', key: 'arrivals' } as const,
 const AFTER_WALK = 40
 /** Those who arrive within so long share one drawing: each could make a cat on its way stumble. */
 const TOGETHER = 250
+/** When a drawing is due that shows a cat arrived whose walk is over at `end`. */
+const dueAfter = (end: number): number => Math.ceil((end + AFTER_WALK) / TOGETHER) * TOGETHER
 
 const unfolded = atom({ plugin: 'gates-of-valhalla', key: 'unfolded' } as const, [])
 
@@ -489,7 +491,7 @@ const follow = async (
         : one,
     ),
   )
-  await update($, activities, all => {
+  await noteNow($, all => {
     const { spent, countedFrom } = all[id] ?? {}
     const told = { ...activityOf(run, now, answer), spent, countedFrom }
 
@@ -575,7 +577,7 @@ const lookOnce = async ($: EngineInterface, lookout: Lookout): Promise<boolean> 
       startTime: madeAt,
     }
     await update($, guests, all => seat(all, guest))
-    await update($, activities, all => startTurn(all, guest.id, madeAt))
+    await noteNow($, all => startTurn(all, guest.id, madeAt))
   }
 
   for (const conversation of [...followed.keys()]) {
@@ -711,6 +713,67 @@ const isHome = async ($: EngineInterface): Promise<boolean> => {
   )
 }
 
+type Change = (all: Activities) => Activities
+
+/** What this copy of the mod keeps beside the state. */
+const desk = {
+  /** The cats as last drawn: a drawing may not write what it reads. */
+  ground: undefined as Ground | undefined,
+  /** Changes that wait for the next write, which takes them along in their order. */
+  held: [] as Change[],
+  isReleasing: false,
+  /** What each loop has used by now, its request under way included, until it is noted. */
+  guesses: new Map<string, Spent>(),
+  /** Requests under way. */
+  requests: 0,
+  stopCounting: () => {},
+}
+
+/** Every write is a drawing of the whole panel, so what is held goes with it. */
+const noteNow = async ($: EngineInterface, ...news: Change[]): Promise<void> => {
+  const changes = [...desk.held.splice(0), ...news]
+
+  if (changes.length > 0) {
+    await update($, activities, all => changes.reduce((rest, change) => change(rest), all))
+  }
+}
+
+/** Writes what is held as soon as no cat is on its way. */
+const release = async ($: EngineInterface): Promise<void> => {
+  const now = await $.clock.now()
+  const end = lastArrival(desk.ground, now)
+
+  if (end === undefined) {
+    await noteNow($)
+  } else if (desk.held.length > 0 && !desk.isReleasing) {
+    desk.isReleasing = true
+    $.clock.after(dueAfter(end) - now, () => {
+      desk.isReleasing = false
+
+      return release($)
+    })
+  }
+}
+
+/** Notes what can wait: a drawing now would make a cat on its way stumble. */
+const noteInTime = async ($: EngineInterface, change: Change): Promise<void> => {
+  desk.held.push(change)
+  await release($)
+}
+
+/** Has the counters move on, unless a cat is on its way. */
+const noteGuesses = async ($: EngineInterface): Promise<void> => {
+  const now = await $.clock.now()
+
+  if (desk.guesses.size === 0 || lastArrival(desk.ground, now) !== undefined) {
+    return
+  }
+
+  const soFar = [...desk.guesses]
+  desk.guesses.clear()
+  await noteNow($, all => soFar.reduce((rest, [loop, spent]) => spend(rest, loop, spent), all))
+}
+
 export const register: Register = on => {
   /** Ends each Antigravity job under way. */
   const stops = new Set<() => void>()
@@ -808,7 +871,7 @@ export const register: Register = on => {
     // agent list again.
     if (agentId !== undefined) {
       const now = await $.clock.now()
-      await update($, activities, all =>
+      await noteNow($, all =>
         all[agentId] ? { ...all } : startTurn(all, agentId, now),
       )
     }
@@ -820,7 +883,7 @@ export const register: Register = on => {
     const now = await $.clock.now()
     const loop = e.agentId ?? MAIN
     const skills = loop === MAIN ? [...called] : []
-    await update($, activities, all => startTurn(all, loop, now, skills))
+    await noteNow($, all => startTurn(all, loop, now, skills))
 
     if (loop === MAIN) {
       called.clear()
@@ -834,7 +897,7 @@ export const register: Register = on => {
     const loop = e.agentId ?? MAIN
     const seated = await read($, guests)
     const now = await $.clock.now()
-    await update($, activities, all =>
+    await noteNow($, all =>
       endGuests(endTurn(all, loop, { isAnswered, now }), seated, now, loop),
     )
 
@@ -876,42 +939,48 @@ export const register: Register = on => {
 
   on('turn.step', async function* ($, e, next) {
     const loop = e.agentId ?? MAIN
-    let spent = (await read($, activities))[loop]?.spent ?? NOTHING
+    // The request before may still have its count held.
+    const waiting = [...desk.held]
+    const all = waiting.reduce((rest, change) => change(rest), await read($, activities))
+    let spent = all[loop]?.spent ?? NOTHING
     /** What the response came to so far, until the API tells at its end. */
     let guess = 0
-    let told = 0
-    const tell = async () => {
-      const now = await $.clock.now()
-
-      // A drawing now would make a cat on its way stumble.
-      if (guess === told || Object.values(ground?.cats ?? {}).some(one => isWalking(one, now))) {
-        return
-      }
-
-      told = guess
-      const soFar = plus(spent, { ...NOTHING, written: Math.round(guess) })
-      await update($, activities, all => spend(all, loop, soFar))
+    const count = (text: string) => {
+      guess += guessOf(text)
+      desk.guesses.set(loop, plus(spent, { ...NOTHING, written: Math.round(guess) }))
     }
-    const timer = $.clock.every(COUNT_EVERY, () => void tell())
+
+    // One clock for all loops: with one each, every one of them would have the panel drawn.
+    if (desk.requests === 0) {
+      const timer = $.clock.every(COUNT_EVERY, () => void noteGuesses($))
+      desk.stopCounting = () => timer.cancel()
+    }
+
+    desk.requests += 1
 
     try {
       for await (const chunk of next(e)) {
         if (chunk.kind === 'text' || chunk.kind === 'thinking') {
-          guess += guessOf(chunk.text)
+          count(chunk.text)
         } else if (chunk.kind === 'input') {
-          guess += guessOf(chunk.json)
+          count(chunk.json)
         } else if (chunk.kind === 'stop' && chunk.usage !== null) {
           spent = plus(spent, spentOf(chunk.usage))
           guess = 0
-          told = 0
+          desk.guesses.delete(loop)
           const soFar = spent
-          void update($, activities, all => spend(all, loop, soFar))
+          void noteInTime($, all => spend(all, loop, soFar))
         }
 
         yield chunk
       }
     } finally {
-      timer.cancel()
+      desk.guesses.delete(loop)
+      desk.requests -= 1
+
+      if (desk.requests === 0) {
+        desk.stopCounting()
+      }
     }
   })
 
@@ -921,7 +990,7 @@ export const register: Register = on => {
     const { name } = skillGear(e.skill)
 
     if (all[MAIN]?.phase === 'working') {
-      await update($, activities, was =>
+      await noteNow($, was =>
         // One a tool call loads, in whichever loop, is counted there.
         Object.values(was).some(({ gears }) =>
           gears.some(one => one.kind === 'skill' && one.name === name),
@@ -948,9 +1017,7 @@ export const register: Register = on => {
       ...(gear === undefined ? {} : { gear }),
     }
     const now = await $.clock.now()
-    await update($, activities, all =>
-      startTool(all, loop, step, now),
-    )
+    await noteNow($, all => startTool(all, loop, step, now))
     let isOk = false
     const isShell = SHELLS.has(e.tool)
 
@@ -993,7 +1060,9 @@ export const register: Register = on => {
         lookout.commands -= 1
       }
 
-      await update($, activities, all => endTool(all, loop, id, isOk))
+      const end = (all: Activities) => endTool(all, loop, id, isOk)
+      // One that waited for the person has a sign out, which comes down at once.
+      await (needsLook(poseOfTool(e.tool)) ? noteNow($, end) : noteInTime($, end))
     }
   })
 
@@ -1048,7 +1117,7 @@ export const register: Register = on => {
       startTime: await $.clock.now(),
     }
     await update($, guests, all => seat(all, guest))
-    await update($, activities, all => {
+    await noteNow($, all => {
       const begun = startTurn(all, guest.id, guest.startTime)
       const step = { id: PAINTING, tool: 'generate_image', detail: guest.description }
 
@@ -1089,7 +1158,7 @@ export const register: Register = on => {
       } else if (event?.kind === 'spent') {
         spent = plus(spent, event.spent)
         const soFar = spent
-        await update($, activities, all => spend(all, guest.id, soFar))
+        await noteInTime($, all => spend(all, guest.id, soFar))
       } else if (event?.kind === 'tool-start') {
         const { id, tool, input } = event
 
@@ -1102,7 +1171,7 @@ export const register: Register = on => {
         }
 
         const now = await $.clock.now()
-        await update($, activities, all =>
+        await noteNow($, all =>
           startTool(all, guest.id, { id, tool, detail: detailOf(input) }, now),
         )
       } else if (event?.kind === 'tool-end') {
@@ -1114,9 +1183,9 @@ export const register: Register = on => {
 
         writes.delete(event.id)
 
-        await update($, activities, all =>
-          endTool(all, guest.id, event.id, !event.isRefused),
-        )
+        if (!PLUMBING.has(event.tool)) {
+          await noteInTime($, all => endTool(all, guest.id, event.id, !event.isRefused))
+        }
       }
     }
 
@@ -1191,7 +1260,7 @@ export const register: Register = on => {
     await update($, guests, all =>
       all.map(one => (one.id === guest.id ? { ...one, answer: outcome } : one)),
     )
-    await update($, activities, all =>
+    await noteNow($, all =>
       endTurn(
         spend(endTool(all, guest.id, PAINTING, isSuccess), guest.id, spent),
         guest.id,
@@ -1241,8 +1310,6 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // Kept beside the state: a drawing may not write what it reads.
-  let ground: Ground | undefined
   /** When the drawings are due that show who has arrived. */
   const due = new Set<number>()
 
@@ -1428,28 +1495,31 @@ export const register: Register = on => {
           columns: e.props.bodyColumns,
           chosen: inView,
           onSeat: (map: Realm, seats: Seat[]) => {
-            const before = new Set(Object.values(ground?.cats ?? {}).map(({ walk }) => walk))
-            ground = settle(ground, map, seats, now)
+            const before = new Set(Object.values(desk.ground?.cats ?? {}).map(({ walk }) => walk))
+            desk.ground = settle(desk.ground, map, seats, now)
 
-            for (const { walk } of Object.values(ground.cats)) {
+            for (const { walk } of Object.values(desk.ground.cats)) {
               if (walk === undefined || before.has(walk)) {
                 continue
               }
 
-              const over = walk.startedAt + walk.lasts + AFTER_WALK
-              const at = Math.ceil(over / TOGETHER) * TOGETHER
+              const at = dueAfter(walk.startedAt + walk.lasts)
 
               if (!due.has(at)) {
                 due.add(at)
-                $.clock.after(at - now, () => {
+                $.clock.after(at - now, async () => {
                   due.delete(at)
+                  const then = await $.clock.now()
 
-                  return update($, arrivals, count => count + 1)
+                  // Another drawing may have shown them arrived, or sent them on.
+                  if (Object.values(desk.ground?.cats ?? {}).some(one => one.walk && !isWalking(one, then))) {
+                    await update($, arrivals, count => count + 1)
+                  }
                 })
               }
             }
 
-            return ground.cats
+            return desk.ground.cats
           },
           onChoose: (id: string) => update($, chosen, was => (was === id ? '' : id)),
           onTurn: (id: string) => update($, chosen, () => id),

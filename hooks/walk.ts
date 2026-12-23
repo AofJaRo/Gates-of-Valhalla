@@ -211,6 +211,15 @@ const turn = (
 export const isWalking = ({ walk }: Stander, now: number): boolean =>
   walk !== undefined && now < walk.startedAt + walk.lasts
 
+/** When the last of those on their way arrives; undefined when none is. */
+export const lastArrival = (ground: Ground | undefined, now: number): number | undefined => {
+  const ends = Object.values(ground?.cats ?? {})
+    .filter(one => isWalking(one, now))
+    .map(({ walk }) => walk!.startedAt + walk!.lasts)
+
+  return ends.length > 0 ? Math.max(...ends) : undefined
+}
+
 const TICK = 20
 /** A jump of less is a twitch. */
 const QUICKEST = 380
@@ -351,6 +360,8 @@ const leapsOf = (walk: Walk, tracks: Track[], late: number, inAir: Leap | undefi
       to: after && after.from < to ? landingOf(lastOver, after.over).at : to,
     }
   })
+    // Both neighbours may land on the same spot, which leaves no jump in between.
+    .filter(({ from, to }) => to > from)
 
   return inAir
     ? [

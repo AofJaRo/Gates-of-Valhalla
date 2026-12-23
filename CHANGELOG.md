@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.18.2 - 2026-12-23
+
+### Changed
+
+- The panel is redrawn less often, so a walking cat has less to stumble over. With four cats at work, a simulated busy minute takes 135 redraws instead of 244. The final token count of a request and the end of a tool now wait until no cat is walking, and all cats share one clock for their running counts.
+
+### Fixed
+
+- The panel no longer goes blank for a moment in the rare case that a cat's jump was squeezed to no length between two others.
+
 ## 1.18.1 - 2026-12-23
 
 ### Changed

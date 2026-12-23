@@ -33,6 +33,8 @@ const result = (fields: object) =>
 let clock: ReturnType<typeof mock.clock>
 /** How often the quota was asked for. */
 let readings = 0
+/** How often the panel was drawn: each drawing asks once who is at work. */
+let drawings = 0
 /** While set, agy is killed before it has told a thing, as on a busy computer. */
 let isSilent = false
 
@@ -46,7 +48,12 @@ const agy = (
   const started: { argv: readonly string[]; input?: string }[] = []
   clock = mock.clock(on, { now: Number(kept.now ?? 0) })
   store(on, kept)
-  on('agent.list', () => ({ value: [] }))
+  drawings = 0
+  on('agent.list', () => {
+    drawings += 1
+
+    return { value: [] }
+  })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
   on('session.cwd', () => ({ value: kept.cwd === undefined ? 'C:\\work\\app' : String(kept.cwd) }))
@@ -126,6 +133,29 @@ test('a run that says nothing or fails is an error, not an answer', async ($, on
 
   const ui = await mountCards($, PANE)
   expect(await ui.find({ type: 'Text', text: /หยุดกลางคัน/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('what agy does for itself draws nothing', async ($, on) => {
+  let goOn = () => {}
+  let end = () => {}
+  agy(on, [
+    step('ACTIVE'),
+    new Promise<void>(resolve => (goOn = resolve)),
+    step('ACTIVE', 'send_message') + step('DONE', 'send_message') + step('DONE', 'manage_subagents'),
+    new Promise<void>(resolve => (end = resolve)),
+    result({ status: 'SUCCESS', response: 'ok' }),
+  ])
+  const ui = await mountCards($, PANE)
+  const call = $.tool.call(CALL)
+  await clock.advance(100)
+  const working = drawings
+  goOn()
+  await clock.advance(1000)
+  expect(drawings).toBe(working)
+
+  end()
+  await call
   await ui.unmount()
 })
 

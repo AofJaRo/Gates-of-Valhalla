@@ -250,6 +250,43 @@ test('one that leaves its row goes over the neighbor that closes the gap', async
   }
 })
 
+test('a jump squeezed out between its neighbours leaves a picture that can be drawn', async () => {
+  // Out of a random crowd: the first jump would begin and end at the same moment.
+  const start = on('forge', 206, 493)
+  const was = {
+    map: NARROW.name,
+    cats: {
+      a: {
+        kind: 'Explore',
+        at: on('forge', 274, 511),
+        walk: {
+          way: [on('arena', 114, 671), on('arena', 122, 622), on('forge', 198, 506), on('forge', 274, 511)],
+          startedAt: 0,
+          lasts: 1322,
+          leaps: [{ from: 240, to: 1270 }],
+        },
+      },
+      b: { kind: 'Explore', at: on('arena', 114, 671) },
+      c: {
+        kind: 'Explore',
+        at: start,
+        walk: {
+          way: [on('arena', 46, 653), on('arena', 122, 622), on('forge', 198, 506), start],
+          startedAt: 100,
+          lasts: 1180,
+          leaps: [],
+        },
+      },
+    },
+  }
+  const seats = [seat('a', start), seat('b', on('arena', 114, 671)), seat('c', on('meadow', 70, 1029))]
+  const { walk } = settle(was, NARROW, seats, 334).cats.c!
+  expect(walk!.leaps.length).toBeGreaterThan(0)
+  const { source, y, height } = walkerOf('Explore', 'c', walk!, 1, 0, NARROW.width)
+  expect(Number.isFinite(y) && Number.isFinite(height)).toBe(true)
+  expect(drawing(source)).not.toContain('NaN')
+})
+
 test('of two cats that meet on a bridge one jumps, and one sent elsewhere in the air comes down', async () => {
   const [hall] = seatsOf(WIDE.spots.hall, 1)
   const [library] = seatsOf(WIDE.spots.library, 1)
