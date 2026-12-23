@@ -62,25 +62,26 @@ export type Realm = {
 // The land is seen from the south, from high above: a square island looks like a
 // diamond, 0.577 as high as it is wide, and most bridges run along its sides.
 
+// Two rows of three, wider than high, so that all of it shows without scrolling.
 const WIDE: Realm = {
   name: 'wide',
-  width: 640,
-  height: 760,
+  width: 720,
+  height: 614,
   spots: {
-    hall: { x: 320, y: 279, sign: 385, board: 124, perRow: 3, rows: 1, pitch: 68 },
-    library: { x: 118, y: 146, sign: 252, board: 134, perRow: 3, rows: 1, pitch: 68 },
-    forge: { x: 522, y: 146, sign: 252, board: 134, perRow: 3, rows: 1, pitch: 68 },
-    arena: { x: 118, y: 412, sign: 518, board: 134, perRow: 3, rows: 1, pitch: 68 },
-    harbour: { x: 522, y: 412, sign: 518, board: 134, perRow: 3, rows: 1, pitch: 68 },
-    meadow: { x: 320, y: 604, sign: 718, board: 124, perRow: 6, rows: 1, pitch: 68 },
+    hall: { x: 360, y: 150, sign: 258, board: 124, perRow: 3, rows: 1, pitch: 72 },
+    library: { x: 112, y: 174, sign: 282, board: 134, perRow: 3, rows: 1, pitch: 72 },
+    forge: { x: 608, y: 174, sign: 282, board: 134, perRow: 3, rows: 1, pitch: 72 },
+    arena: { x: 112, y: 452, sign: 560, board: 134, perRow: 3, rows: 1, pitch: 72 },
+    harbour: { x: 608, y: 452, sign: 560, board: 134, perRow: 3, rows: 1, pitch: 72 },
+    meadow: { x: 360, y: 452, sign: 592, board: 124, perRow: 3, rows: 2, pitch: 80 },
   },
   bridges: [
-    [{ place: 'library', x: 174, y: 179 }, { place: 'hall', x: 264, y: 246 }],
-    [{ place: 'forge', x: 466, y: 179 }, { place: 'hall', x: 376, y: 246 }],
-    [{ place: 'hall', x: 264, y: 312 }, { place: 'arena', x: 174, y: 379 }],
-    [{ place: 'hall', x: 376, y: 312 }, { place: 'harbour', x: 466, y: 379 }],
-    [{ place: 'arena', x: 172, y: 452 }, { place: 'meadow', x: 242, y: 497 }],
-    [{ place: 'harbour', x: 468, y: 452 }, { place: 'meadow', x: 398, y: 497 }],
+    [{ place: 'library', x: 192, y: 187 }, { place: 'hall', x: 280, y: 166 }],
+    [{ place: 'forge', x: 528, y: 187 }, { place: 'hall', x: 440, y: 166 }],
+    [{ place: 'library', x: 164, y: 204 }, { place: 'meadow', x: 264, y: 400 }],
+    [{ place: 'forge', x: 556, y: 204 }, { place: 'meadow', x: 456, y: 400 }],
+    [{ place: 'arena', x: 192, y: 462 }, { place: 'meadow', x: 256, y: 438 }],
+    [{ place: 'harbour', x: 528, y: 462 }, { place: 'meadow', x: 464, y: 438 }],
   ],
 }
 
@@ -113,8 +114,8 @@ const FEET_UNDER = 18
 const STAGGER = 9
 
 /** Under this many pixels the islands stand two abreast, not three. */
-const WIDE_FROM = 520
-const LARGEST = { wide: 720, narrow: 380 }
+const WIDE_FROM = 540
+const LARGEST = { wide: 840, narrow: 380 }
 
 // A column is one digit of the app's text, eight pixels or a little over. It
 // tells of one column until it has measured the panel.
@@ -180,13 +181,13 @@ export const seatsOf = (
 
 /**
  * The cats of an island in the order of its seats: those who call for the person
- * in the middle of a long row, where their thoughts hang clear of the signs
- * beside it.
+ * in the middle of the row furthest back, where a thought has the most room.
  */
 export const lineUp = <T>({ perRow, rows }: Spot, callers: T[], others: T[]): T[] => {
   const seated = [...callers, ...others].slice(0, perRow * rows)
   const beside = seated.slice(callers.length)
-  const half = rows === 1 ? Math.floor(beside.length / 2) : 0
+  const behind = Math.min(perRow, seated.length) - callers.length
+  const half = Math.max(0, Math.floor(behind / 2))
 
   return [
     ...beside.slice(0, half),

@@ -170,7 +170,7 @@ const columnsOf = (pixels: number): number => pixels / 8
  * map off the panel forgets them: a picture put up anew starts from its beginning.
  */
 let underWay = new WeakMap<Walk, { mark: string } & ReturnType<typeof walkerOf>>()
-const forgetWalks = (): void => {
+export const forgetWalks = (): void => {
   underWay = new WeakMap()
 }
 
@@ -184,7 +184,7 @@ const PUFFS = { width: 16, height: 12 }
 const ROOMY = 0.95
 
 /** From this size on a thought of three lines clears the sign of the island above. */
-const LOFTY = 1.08
+const LOFTY = 0.97
 
 /** From so many columns on the switches share their rows, for the map to stand higher. */
 const SPACIOUS = 80
@@ -277,6 +277,8 @@ const stateOf = ({ antigravity }: Office, words: Words): string => {
 
 const fileUrl = (path: string): string =>
   `file:///${encodeURI(path.replaceAll('\\', '/').replace(/^\//, ''))
+    .replaceAll('?', '%3F')
+    .replaceAll('#', '%23')
     .replaceAll('(', '%28')
     .replaceAll(')', '%29')}`
 

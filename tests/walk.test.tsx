@@ -219,6 +219,7 @@ const SCOUT: AgentInfo = {
 test('on the panel a woken cat walks, can be pressed on the way, and arrives', async ($, on) => {
   const clock = mock.clock(on)
   mock.store(on)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
   let team: AgentInfo[] = []
   on('agent.list', () => ({ value: team }))
   const ui = await $.ui.mount({
@@ -265,7 +266,15 @@ test('on the panel a woken cat walks, can be pressed on the way, and arrives', a
   await ui.press({ key: 'cat-a1' })
   expect(await ui.find({ type: 'Text', text: /^find the config$/ })).toBeDefined()
 
-  await clock.advance(3000)
+  // So it does when the panel is opened again.
+  await clock.advance(200)
+  await $.command.run({ command: 'gates-of-valhalla', args: '' } as never)
+  await ui.press({ key: 'cat-a1' })
+  const later = await pictures()
+  expect(later.length).toBe(atFirst.length)
+  expect(later.every(source => source.includes('linear -400ms both'))).toBe(true)
+
+  await clock.advance(3600)
   expect(await walks()).toBe(0)
   expect(await ui.find({ type: 'Button', key: 'cat-a1' })).toBeDefined()
 })

@@ -33,7 +33,7 @@ const said = (content: string) => ({ type: 'PLANNER_RESPONSE', content, input_to
 const back = (status = 'DONE') => ({ type: 'GENERIC', status, content: 'Created At: x' })
 
 /** Stands for the disk agy works on: its locks, and what each run has written. */
-const disk = (on: On, hasAgy = true, pictures = ['cat.jpg'], paintedAt = '2026-12-21T13:09:00Z') => {
+const disk = (on: On, hasAgy = true, pictures = ['cat.jpg'], paintedAt = '2026-12-21T13:09:00Z', isWindows = true) => {
   const runs = new Map<string, { isLive: boolean; text: string }>()
   /** By run: the folder agy's log says it works in. */
   const places = new Map<string, string>()
@@ -42,8 +42,12 @@ const disk = (on: On, hasAgy = true, pictures = ['cat.jpg'], paintedAt = '2026-1
   on('agent.list', () => ({ value: [] }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
-  on('session.cwd', () => ({ value: 'C:\\work\\app' }))
-  on('env.get', (_, e) => ({ value: e.name === 'USERPROFILE' ? 'C:\\Users\\me' : undefined }))
+  on('session.cwd', () => ({ value: isWindows ? 'C:\\work\\app' : '/work/app' }))
+  on('env.get', (_, e) => ({
+    value: isWindows
+      ? e.name === 'USERPROFILE' ? 'C:\\Users\\me' : undefined
+      : e.name === 'HOME' ? '/home/me' : undefined,
+  }))
   on('process.run', () => {
     throw new Error('no quota here')
   })
@@ -71,7 +75,7 @@ const disk = (on: On, hasAgy = true, pictures = ['cat.jpg'], paintedAt = '2026-1
     const [, id = ''] = /(?:presence|brain)[\\/]([\w-]+)/.exec(e.path) ?? []
     const run = runs.get(id)
 
-    if (run === undefined || (run.isLive && /\.lock$/.test(e.path))) {
+    if (run === undefined || (isWindows && run.isLive && /\.lock$/.test(e.path))) {
       throw new Error('EBUSY')
     }
 
@@ -121,6 +125,72 @@ test('agy inside a script gets its cat, and the cat outlives the turn', async ($
   expect(await ui.find({ type: 'Markdown', text: /เสร็จนะ/ })).toBeDefined()
   expect(await ui.find({ type: 'Markdown', text: /brain\/new\/cat\.jpg/ })).toBeDefined()
   await ui.unmount()
+})
+
+test('where a lock can be read while agy lives, a run is over once it is silent', async ($, on) => {
+  const { runs, clock } = disk(on, true, [], undefined, false)
+  on('tool.call', () => ({ result: {} }))
+  const ui = await mountCards($, PANE)
+  await $.tool.call({ tool: 'Bash', command: 'node paint.mjs', run_in_background: true })
+  const isReading = async () =>
+    (await ui.find({ type: 'Text', text: /^กำลังอ่าน$/ })) !== undefined
+  const answer = async () => ui.find({ type: 'Button', key: 'read-agy-new' })
+  await clock.advance(2000)
+  runs.set('new', { isLive: true, text: rowsOf(asked('อ่านให้หน่อย'), READ) })
+
+  // A long step with no word in between is still work.
+  await clock.advance(60_000)
+  expect(await isReading()).toBe(true)
+  expect(await answer()).toBeUndefined()
+
+  runs.set('new', { isLive: true, text: rowsOf(asked('อ่านให้หน่อย'), READ, back(), said('เสร็จนะ')) })
+  await clock.advance(15_000)
+  expect(await answer()).toBeUndefined()
+  await clock.advance(10_000)
+  await ui.press({ key: 'read-agy-new' })
+  expect(await ui.find({ type: 'Markdown', text: /เสร็จนะ/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('there a run that waits for its painter is not over, whatever it said', async ($, on) => {
+  const { runs, clock } = disk(on, true, ['cat.jpg'], undefined, false)
+  on('tool.call', () => ({ result: {} }))
+  await $.tool.call({ tool: 'Bash', command: 'node paint.mjs', run_in_background: true })
+  await clock.advance(2000)
+  const begun = [
+    asked('วาดแมว'),
+    calls({ name: 'invoke_subagent', args: { TypeName: 'image-generator', Role: 'painter' } }),
+    back(),
+    said('รอภาพอยู่'),
+  ]
+  runs.set('new', { isLive: true, text: rowsOf(...begun) })
+  await clock.advance(60_000)
+  const ui = await mountCards($, PANE)
+  expect(await ui.find({ type: 'Button', key: 'read-agy-new' })).toBeUndefined()
+  runs.set('new', { isLive: true, text: rowsOf(...begun, { type: 'SYSTEM_MESSAGE', content: 'done' }, said('เสร็จนะ')) })
+  await clock.advance(30_000)
+  await ui.press({ key: 'read-agy-new' })
+  expect(await ui.find({ type: 'Markdown', text: /เสร็จนะ/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('one that died there without a word is not followed for ever', async ($, on) => {
+  const { runs, clock } = disk(on, true, [], undefined, false)
+  on('tool.call', () => ({ result: {} }))
+  await $.tool.call({ tool: 'Bash', command: 'node paint.mjs', run_in_background: true })
+  await clock.advance(2000)
+  runs.set('dead', { isLive: true, text: rowsOf(asked('หายไปเลย'), READ) })
+  const isReading = async () => {
+    const ui = await mountCards($, PANE)
+    const found = await ui.find({ type: 'Text', text: /^กำลังอ่าน$/ })
+    await ui.unmount()
+
+    return found !== undefined
+  }
+  await clock.advance(9 * 60_000)
+  expect(await isReading()).toBe(true)
+  await clock.advance(2 * 60_000)
+  expect(await isReading()).toBe(false)
 })
 
 test('a run in a folder no command here speaks of is another session’s, and stays out', async ($, on) => {

@@ -48,6 +48,7 @@ import {
   type Office,
   drawAnswer,
   drawOffice,
+  forgetWalks,
 } from './view'
 import type { Realm } from './map'
 import { type Ground, type Seat, settle } from './walk'
@@ -66,6 +67,9 @@ const QUOTA_LASTS = 10 * 60_000
 /** The tools a command may start agy through, by itself or in a script. */
 const SHELLS = new Set(['Bash', 'PowerShell', 'Monitor', 'mcp__terminal__run_in_terminal'])
 const LOOK_EVERY = 1500
+/** How long a run says nothing more after its last words, and without any, until it counts as over. */
+const SILENT_AFTER = 20_000
+const SILENT_WITHOUT = 10 * 60_000
 /** How long a command left to run in the background is watched for agy. */
 const BACKGROUND_LASTS = 10 * 60_000
 /** The one step of a painting job: agy tells nothing while it paints. */
@@ -220,11 +224,14 @@ const askNext = ($: EngineInterface, wait: number, tries: number): void => {
   asked.cancelNext = () => timer.cancel()
 }
 
-/** How long until the next of the limits is full. */
-const untilReset = (left: Quota, now: number): number | undefined => {
+/**
+ * How long from `now` until agy can be believed about the next limit to be full
+ * again. What it told in the first moment after a reset may still be the old.
+ */
+const untilAnew = (left: Quota, now: number): number | undefined => {
   const waits = [left, left.others]
     .flatMap(one => [one?.fiveHourResetsAt, one?.weeklyResetsAt])
-    .flatMap(at => (at !== undefined && at > now ? [at - now] : []))
+    .flatMap(at => (at !== undefined && at + AFTER_RESET > now ? [at + AFTER_RESET - now] : []))
 
   return waits.length > 0 ? Math.min(...waits) : undefined
 }
@@ -311,13 +318,13 @@ const askAgy = async ($: EngineInterface, tries = 0): Promise<void> => {
     const again = hasTold ? undefined : TRY_AGAIN[tries]
     // The limits on show, be they of an earlier reading, are out of date at their reset.
     const known = await read($, quota)
-    const reset = known ? untilReset(known, await $.clock.now()) : undefined
+    const anew = known ? untilAnew(known, await $.clock.now()) : undefined
     asked.cancelNext()
 
     if (again !== undefined) {
       askNext($, again, tries + 1)
-    } else if (reset !== undefined) {
-      askNext($, reset + AFTER_RESET, 0)
+    } else if (anew !== undefined) {
+      askNext($, anew, 0)
     }
 
     if (hasTold) {
@@ -340,7 +347,7 @@ const catchUp = async ($: EngineInterface): Promise<void> => {
 
     const { readAt } = told.left
     // From when it was read, not from now: a reset since then has made it untrue.
-    const lasts = (untilReset(told.left, readAt) ?? Infinity) + AFTER_RESET
+    const lasts = untilAnew(told.left, readAt) ?? Infinity
     const age = now - readAt
 
     if (age < 0 || age > QUOTA_LASTS || age >= lasts) {
@@ -371,6 +378,10 @@ const seat = (all: Guest[], guest: Guest): Guest[] => {
   return [...all.filter(one => !leaving.has(one.id) && one.id !== guest.id), guest]
 }
 
+/** Windows alone has this folder in its environment. */
+const isWindows = async ($: EngineInterface): Promise<boolean> =>
+  (await $.env.get('USERPROFILE')) !== undefined
+
 const agyHome = async ($: EngineInterface): Promise<string> =>
   `${(await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))}/.gemini/antigravity-cli`
 
@@ -395,8 +406,8 @@ type Lookout = {
   until: number
   /** agy's locks as last seen: by conversation, when it was made. */
   known: Map<string, number>
-  /** The runs being followed, with how much of each has been read. */
-  followed: Map<string, number>
+  /** The runs being followed, with how much of each has been read and since when it has been so. */
+  followed: Map<string, { length: number; since: number }>
   /** The runs of the office's own tools, which tell of themselves. */
   own: Set<string>
   /** Those of them that have not said yet which conversation is theirs. */
@@ -428,7 +439,7 @@ const follow = async (
   const id = `agy-${conversation}`
   // Windows refuses the lock to any reader for as long as agy lives. Asked
   // first, so that what is read after the end is the whole of it.
-  const isOver = await $.fs.read(`${home}/presence/${conversation}.lock`).then(
+  const isFree = await $.fs.read(`${home}/presence/${conversation}.lock`).then(
     () => true,
     () => false,
   )
@@ -436,13 +447,24 @@ const follow = async (
     .read(`${home}/brain/${conversation}/.system_generated/logs/transcript_full.jsonl`)
     .catch(() => '')
 
-  if (!isOver && transcript.length === lookout.followed.get(conversation)) {
+  const now = await $.clock.now()
+  const was = lookout.followed.get(conversation)
+  const isSame = was !== undefined && transcript.length === was.length
+  const since = isSame ? was.since : now
+  const run = runOf(transcript)
+  // Elsewhere anyone may read it, so there a run is over once it is silent: soon
+  // after its last words, much later without any. While a painter is at work agy
+  // has said something too, and waits.
+  const isAtWork = run.text === '' || run.steps.some(({ state }) => state === 'running')
+  const isOver = (await isWindows($))
+    ? isFree
+    : now - since >= (isAtWork ? SILENT_WITHOUT : SILENT_AFTER)
+
+  if (!isOver && isSame) {
     return false
   }
 
-  lookout.followed.set(conversation, transcript.length)
-  const run = runOf(transcript)
-  const now = await $.clock.now()
+  lookout.followed.set(conversation, { length: transcript.length, since })
   const images = isOver ? await picturesOf($, conversation, run.startedAt).catch(() => []) : []
   const folder = `${home}/brain/${conversation}`.replaceAll('\\', '/')
   const answer = isOver
@@ -539,7 +561,7 @@ const lookOnce = async ($: EngineInterface, lookout: Lookout): Promise<boolean> 
       continue
     }
 
-    followed.set(conversation, 0)
+    followed.set(conversation, { length: 0, since: madeAt })
     const guest: Guest = {
       id: `agy-${conversation}`,
       host: MAIN,
@@ -666,7 +688,11 @@ const sealedBelow = async ($: EngineInterface): Promise<string[] | undefined> =>
     )
   }
 
-  return sealed.join('').length + sealed.length * 16 > MAX_RULES ? undefined : sealed
+  // agy passes over a rule with a `*` in it, and other systems than Windows allow one in a name.
+  return sealed.some(path => path.includes('*')) ||
+    sealed.join('').length + sealed.length * 16 > MAX_RULES
+    ? undefined
+    : sealed
 }
 
 const isHome = async ($: EngineInterface): Promise<boolean> => {
@@ -728,7 +754,7 @@ export const register: Register = on => {
 
     if (going.length > 0) {
       lookout.known = (await locksOf($)) ?? new Map()
-      going.forEach(one => lookout.followed.set(one.run!, 0))
+      going.forEach(one => lookout.followed.set(one.run!, { length: 0, since: now }))
       void lookOut($, lookout)
     }
 
@@ -765,6 +791,7 @@ export const register: Register = on => {
 
   on('command.run', { command: 'gates-of-valhalla' }, async $ => {
     const words = WORDS[await read($, language)]
+    forgetWalks()
     await $.ui.open({ id: PANE, title: words.title })
 
     return { text: words.opened }
@@ -1201,27 +1228,43 @@ export const register: Register = on => {
     return { result: text, content: [{ type: 'text', text }] }
   })
 
+  // Opened again, it draws whoever is on the way from where they are by then.
+  on('ui.close', { id: PANE }, (_, e, next) => {
+    forgetWalks()
+
+    return next(e)
+  })
+
   // Kept beside the state: a drawing may not write what it reads.
   let ground: Ground | undefined
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const all = await read($, activities)
-    const isOn = await read($, isAntigravityOn)
-    const isTeam = await read($, isTeamMode)
-    const open = await read($, unfolded)
-    const visitors = await read($, guests)
-    const shown = await read($, reading)
-    const left = await read($, quota)
-    const asking = await read($, inquiry)
-    const paints = await read($, painting)
-    const offered = await read($, models)
-    const picked = await read($, pick)
-    const spoken = await read($, language)
-    const viewed = await read($, view)
-    const inView = await read($, chosen)
-    await read($, arrivals)
+    // Asked for together: one after the other, each would wait its turn.
+    const [
+      all, isOn, isTeam, open, visitors, shown, left, asking, paints,
+      offered, picked, spoken, viewed, inView, since, now, agents,
+    ] = await Promise.all([
+      read($, activities),
+      read($, isAntigravityOn),
+      read($, isTeamMode),
+      read($, unfolded),
+      read($, guests),
+      read($, reading),
+      read($, quota),
+      read($, inquiry),
+      read($, painting),
+      read($, models),
+      read($, pick),
+      read($, language),
+      read($, view),
+      read($, chosen),
+      read($, askedAt),
+      $.clock.now(),
+      $.agent.list(),
+      // Only to be drawn again when a cat arrives.
+      read($, arrivals),
+    ])
     const words = WORDS[spoken]
-    const now = await $.clock.now()
     const guest = visitors.find(one => one.id === shown)
 
     if (guest?.answer !== undefined) {
@@ -1243,7 +1286,7 @@ export const register: Register = on => {
     }
 
     const members = [
-      ...(await $.agent.list()).map(one => memberOfAgent(one, words)),
+      ...agents.map(one => memberOfAgent(one, words)),
       ...visitors.map(one => memberOfGuest(one, words)),
     ]
     const isAway = e.props.view.agentId !== undefined
@@ -1305,7 +1348,6 @@ export const register: Register = on => {
 
     // Work done before the person's latest message is put away, and its cat
     // goes back to sleep. A subagent's report begins a turn too, and must not.
-    const since = await read($, askedAt)
     const isEarlier = ({ activity, member, pose }: Card): boolean =>
       isFinished(pose) &&
       (activity?.phase === 'done' ? activity.endedAt : member.startTime) < since

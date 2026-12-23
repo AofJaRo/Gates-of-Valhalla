@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.17.5 - 2026-12-23
+
+### Changed
+
+- The map lies down: two rows of three islands, wider than high. On a panel 720 pixels wide it is 614 pixels high instead of 855, so all of it shows without scrolling. Panels narrower than about 540 pixels keep the tall map.
+- A cat that waits for you or has failed stands in the middle of the back row, where there is room for all it says.
+- The panel is drawn a little sooner, by about 40 milliseconds.
+
+### Fixed
+
+- Quota figures that `agy` gives in the first 30 seconds after a reset, which may still be the old ones, are read again.
+- A cat that is walking when the panel is closed and opened goes on from where it is, not from the start.
+- On macOS and Linux, a run of `agy` started from a command is no longer shown as failed while it is still working. Not tested on those systems.
+- `antigravity_edit` refuses a project where a settings file lies under a folder with `*` in its name, as `agy` would not keep to that rule.
+- Links to files with `?` or `#` in their names open.
+
 ## 1.17.4 - 2026-12-23
 
 ### Fixed

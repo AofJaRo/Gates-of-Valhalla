@@ -2,7 +2,9 @@
 
 ![Six cats dressed as gods walk over a meadow in the clouds, their weapons on their backs](docs/walk.webp)
 
-A panel for [Claude Code](https://claude.com/claude-code) where cat gods stand for the agents at work. Claude, its subagents and Google Antigravity each get a cat. The cats walk between floating islands as their work changes, so you can see at a glance who is doing what.
+A plugin for [Claude Code](https://claude.com/claude-code) that adds a side panel where cat gods stand for the agents at work. Claude and each kind of subagent have a cat, and so does Google Antigravity if you use it. The cats walk between floating islands as their work changes, so you can see at a glance who is doing what.
+
+**You need** Claude Code 2.1.354 or newer, and its desktop app for the map. It is built and tested on Windows 11; macOS and Linux have not been tested. Google Antigravity is optional.
 
 ![The map in English: five cats at work on their islands, one asleep in the meadow](docs/map.jpg)
 
@@ -10,9 +12,9 @@ A panel for [Claude Code](https://claude.com/claude-code) where cat gods stand f
 
 ## Install
 
-The map needs the Claude Code desktop app; in a terminal the panel shows a simpler view of cards instead. Built and tested on Windows 11 with Claude Code 2.1.354. Older versions may not load it, or may not know the `--marketplace` option below: check yours with `claude --version`. macOS and Linux have not been tested.
+In a terminal the panel shows a simpler view of cards instead of the map. Older versions of Claude Code may not load the plugin, or may not know the `--marketplace` option below: check yours with `claude --version`.
 
-Install it in **one** of these three ways.
+Install it in **one** of these three ways. The marketplace they name is this repository.
 
 1. At the prompt of a Claude Code terminal session:
 
@@ -49,7 +51,7 @@ The panel starts in Thai. Pick another language from the menu at the bottom of t
 
 Each god has a weapon: Zeus a thunderbolt, Hermes a caduceus, Minerva a spear and shield, Thor his hammer Mjolnir, Apollo a bow and Vulcan a forging hammer. A cat holds it while it thinks or celebrates, sleeps beside it, and carries it on its back when it walks. At work its paws are full.
 
-You can use these names in the chat. "Have Hermes look for it" adds a short note telling Claude which agent you mean.
+You can use these names in the chat. When you write "Have Hermes look for it", the plugin adds a short note to your message that tells Claude which agent you mean.
 
 ## What the panel shows
 
@@ -57,12 +59,14 @@ You can use these names in the chat. "Have Hermes look for it" adds a short note
 
 | Island | Work done there |
 |---|---|
-| Valhalla hall | Thinking, handing out work, waiting for your answer |
+| Valhalla hall | Thinking before the first step, handing out work, waiting for your answer |
 | Library | Reading files, opening skills |
 | Forge | Editing files, making pictures, MCP and other tools |
 | Arena | Running commands |
 | Harbour | Searching the web |
 | Meadow | Asleep, or finished |
+
+Between two steps a cat thinks where it last worked.
 
 - **Thought bubble:** the kind of work and the step a cat is on.
 - **Coin:** the tokens it has used this turn.
@@ -79,19 +83,19 @@ The count on Claude's card and on each subagent's card moves while they work. It
 
 ### Languages
 
-On a narrow panel the map turns into a tall one.
+The map lies in two rows of islands and fits a panel without scrolling. On a panel narrower than about 540 pixels it turns into a tall one.
 
 ![The narrow map in Japanese, Chinese and Korean](docs/languages.jpg)
 
 ## Team mode
 
-Off by default. Its paw switch is in the panel, above the map or the cards. While it is on, every message you type carries a note asking Claude to share suitable work among its subagents. Small jobs stay with Zeus. Each subagent starts without your conversation and has to read for itself, so this uses more of your quota.
+Off by default. Its paw switch is in the panel, above the map or the cards, and stays as you leave it in later sessions. While it is on, every message you type carries a note asking Claude to share suitable work among its subagents. Small jobs stay with Zeus. Each subagent starts without your conversation and has to read for itself, so this uses more of your quota.
 
 ## Google Antigravity (optional)
 
-Everything above works without it. To use Apollo, [install the Antigravity command line tool](https://antigravity.google/docs/cli/install) (`agy`) and sign in to it yourself with `agy login`. The Antigravity paw switch at the top of the panel turns it on and off. It is on by default. Without `agy` on your computer there is nothing for it to start. If you have `agy` and do not want Claude to use it, turn the switch off.
+[Google Antigravity](https://antigravity.google) is another AI agent, with a command line tool of its own called `agy`. Apollo stands for it. Everything above works without it. To use Apollo, [install `agy`](https://antigravity.google/docs/cli/install) and sign in to it yourself with `agy login`. The Antigravity paw switch at the top of the panel turns it on and off. It is on by default. Without `agy` on your computer there is nothing for it to start. If you have `agy` and do not want Claude to use it, turn the switch off. A chat that is already open keeps its own setting.
 
-The mod gives Claude three more tools. They need `agy`, and they refuse to run while the switch is off:
+The plugin gives Claude three more tools. They need `agy`, and they refuse to run while the switch is off:
 
 | Tool | What it does | What it may touch |
 |---|---|---|
@@ -101,11 +105,18 @@ The mod gives Claude three more tools. They need `agy`, and they refuse to run w
 
 None of the three may run commands or call MCP servers.
 
+`antigravity_edit` has limits you should know of:
+
+- It cannot write to the settings files the plugin finds before the job starts. It does not look inside `node_modules`, `.venv` or `__pycache__`, and cannot block a settings file that is new in a subfolder. If Antigravity writes one of those, Claude gets a warning afterwards.
+- It refuses to run in your home folder or above it, inside a folder of settings, and in projects with more than 5,000 folders.
+
 Below the switch are the remaining Gemini limits and the time each one resets. If you pick a model that is not Gemini, they are the limits of those models instead. They cover text models only. Pictures have a limit of their own that `agy` does not report, so the panel learns of it only when a picture is refused.
 
-The model menu chooses the model for questions and edits. On **Automatic (by task)**, each kind of work uses its own default.
+The figures can be ten minutes old, or older in a chat where nothing happens, and may have been read by another of your chats: they share the last reading, which is kept on your computer. They are read again after each job and after each reset. If `agy` does not answer, the panel says so and offers **Try again**.
 
-Runs of `agy` started from a command or a script get a cat too. Knowing when such a run has ended relies on how Windows locks files.
+The model menu chooses the model for questions and edits. On **Automatic (by task)**, each kind of work uses its own default. A model picked there is used even when you name another in the chat.
+
+Runs of `agy` started from a command or a script get a cat too. On Windows the panel knows when such a run ends by its locked file. On macOS and Linux it counts a run as over once it has been silent for 20 seconds after its answer, or for 10 minutes if it is still at a step or has said nothing.
 
 ## Privacy
 
@@ -113,7 +124,7 @@ Runs of `agy` started from a command or a script get a cat too. Knowing when suc
 - What Antigravity reads during a job goes to Google and counts against your Antigravity quota.
 - Turning the Antigravity switch off stops the three tools and any job they have under way. It does not stop `agy` itself: a command or script that starts `agy` still runs and still sends what it reads to Google.
 - While the switch is on, the panel runs `agy usage` and `agy models` to show your limits and models. While it is off, the panel runs neither.
-- To show runs started from commands, it reads the files `agy` keeps in `~/.gemini/antigravity-cli`.
+- To show runs started from commands, it reads the files `agy` keeps in `~/.gemini/antigravity-cli`, also while the switch is off.
 
 ## Development
 

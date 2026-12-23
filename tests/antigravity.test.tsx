@@ -41,10 +41,11 @@ const agy = (
   on: On,
   pieces: (string | Promise<void>)[],
   kept: Record<string, unknown> = {},
+  store: typeof mock.store = mock.store,
 ) => {
   const started: { argv: readonly string[]; input?: string }[] = []
   clock = mock.clock(on, { now: Number(kept.now ?? 0) })
-  mock.store(on, kept)
+  store(on, kept)
   on('agent.list', () => ({ value: [] }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
@@ -306,6 +307,15 @@ test('a picture is brought into the project, and none is no success', async ($, 
   expect(await ui.find({ type: 'Markdown', text: /\[cat\.jpg\]\(file:\/\/\/C:\/work\/app\/antigravity-images\/cat\.jpg\)/ })).toBeDefined()
   await ui.unmount()
 
+  // Other systems allow these in a name; in a link they would end the path.
+  names[0] = 'why? #2.jpg'
+  await $.tool.call({ ...paint, tool_use_id: 'u3' })
+  const odd = await mountCards($, { ...PANE, surface: 'desktop' })
+  await odd.press({ key: 'back' })
+  await odd.press({ key: 'read-agy-u3' })
+  expect(await odd.find({ type: 'Markdown', text: /images\/why%3F%20%232\.jpg\)/ })).toBeDefined()
+  await odd.unmount()
+
   names.pop()
   expect((await $.tool.call({ ...paint, tool_use_id: 'u2' })).isError).toBe(true)
 })
@@ -399,6 +409,13 @@ test('a project with more folders than can be looked through gets no edits', asy
 test('a project with more settings than a command can name gets no edits', async ($, on) => {
   const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })])
   plant(on, Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`${'d'.repeat(60)}${i}`, { 'CLAUDE.md': null }])))
+  expect((await $.tool.call(EDIT)).text).toMatch(/could not be looked through/)
+  expect(started.length).toBe(0)
+})
+
+test('settings under a name agy has no rule for get no edits', async ($, on) => {
+  const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })])
+  plant(on, { 'a*b': { 'CLAUDE.md': null } })
   expect((await $.tool.call(EDIT)).text).toMatch(/could not be looked through/)
   expect(started.length).toBe(0)
 })
@@ -574,6 +591,71 @@ test('after that moment a new chat asks at once', async ($, on) => {
   })
   await startSession($, on)
   expect(readings).toBe(1)
+})
+
+test('what agy told in the first moment after a reset is asked again, by a new chat too', async ($, on) => {
+  const reset = Date.parse('2026-12-21T15:00:00Z')
+  agy(on, [], {
+    now: reset + 60_000,
+    'agyTold-1': {
+      left: { readAt: reset + 5000, fiveHour: 0, weekly: 0.81, fiveHourResetsAt: reset, weeklyResetsAt: reset + 9e8 },
+      models: [{ id: 'gemini-4-neon-low', label: 'Gemini Neon (Low)' }],
+    },
+  })
+  await startSession($, on)
+  expect(readings).toBe(1)
+})
+
+test('a job that ends just after a reset does not put off the reading that follows it', async ($, on) => {
+  // agy here tells of a reset at 15:00, and goes on telling of it for a while.
+  agy(on, [result({ status: 'SUCCESS', response: 'ok' })], { now: Date.parse('2026-12-21T15:00:05Z') })
+  await $.tool.call(CALL)
+  await clock.settle()
+  expect(readings).toBe(1)
+  await clock.advance(20_000)
+  expect(readings).toBe(1)
+  await clock.advance(6000)
+  await clock.settle()
+  expect(readings).toBe(2)
+  // Once is enough.
+  await clock.advance(5 * 60_000)
+  expect(readings).toBe(2)
+})
+
+test("a turn's end takes over what another chat has read since, and asks no more itself", async ($, on) => {
+  const at = Date.parse('2026-12-21T14:00:00Z')
+  const told = (readAt: number, fiveHour: number) => ({
+    left: { readAt, fiveHour, weekly: 0.81, fiveHourResetsAt: at + 3_600_000 },
+    models: [{ id: 'gemini-4-neon-low', label: 'Gemini Neon (Low)' }],
+  })
+  const kept: Record<string, unknown> = { now: at }
+  // As the file all chats share is: another may write to it at any time.
+  agy(on, [], kept, () => {
+    on('store.get', (_, e) => ({ value: kept[e.key] }))
+    on('store.set', (_, e) => {
+      kept[e.key] = e.value
+
+      return { value: undefined }
+    })
+  })
+  await startSession($, on)
+  expect(readings).toBe(1)
+  await clock.advance(11 * 60_000)
+  kept['agyTold-1'] = told(at + 10 * 60_000, 0.12)
+  const endTurn = async () => {
+    await $.turn.complete({ text: '', answer: '', turnId: 't1', reason: 'answer' } as never)
+    await clock.settle()
+  }
+  await endTurn()
+  expect(readings).toBe(1)
+  const ui = await mountCards($, PANE)
+  expect(await ui.find({ type: 'Text', text: /^12%$/ })).toBeDefined()
+  await ui.unmount()
+
+  // Of its own reading's timer and the one taken over, one is left for the reset.
+  await clock.advance(50 * 60_000)
+  await clock.settle()
+  expect(readings).toBe(2)
 })
 
 test('what another version kept of agy is no answer', async ($, on) => {

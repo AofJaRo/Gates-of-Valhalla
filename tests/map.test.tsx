@@ -122,6 +122,26 @@ test('cats in a row stand alternately further back and further forward, one alon
   }
 })
 
+test('every bridge begins and ends on the ground of its islands', async () => {
+  // Half as wide as each is drawn, by gates-of-valhalla-art/iso/compose.py.
+  const halves = { wide: { hall: 118, meadow: 128, rest: 110 }, narrow: { hall: 96, meadow: 160, rest: 85 } }
+
+  for (const { name, spots, bridges } of [mapFor(82).map, mapFor(36).map]) {
+    for (const { place, x, y } of bridges.flat()) {
+      const half = place === 'hall' || place === 'meadow' ? halves[name][place] : halves[name].rest
+      const [across, down] = [Math.abs(x - spots[place].x) / half, Math.abs(y - spots[place].y) / half]
+
+      if (place === 'meadow') {
+        // Not a diamond: nearly round.
+        expect(across).toBeLessThan(0.9)
+        expect(down).toBeLessThan(0.6)
+      } else {
+        expect(across + down / 0.577).toBeLessThan(1.1)
+      }
+    }
+  }
+})
+
 test('the scenery of both maps is laid in sheets an Svg can hold, with no gap between', async () => {
   for (const columns of [36, 82]) {
     const { map } = mapFor(columns)
@@ -402,29 +422,36 @@ test('eight of a kind stand as one with their number, and their jobs turn one by
 })
 
 test('a cat that calls has a middle seat, and one before all others', async () => {
-  const { meadow } = mapFor(82).map.spots
-  expect(lineUp(meadow, ['!'], ['a', 'b', 'c', 'd', 'e'])).toEqual(['a', 'b', '!', 'c', 'd', 'e'])
-  expect(lineUp(meadow, ['!'], ['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toEqual(['a', 'b', '!', 'c', 'd', 'e'])
-  expect(lineUp(meadow, [1, 2, 3, 4, 5, 6, 7], [8])).toEqual([1, 2, 3, 4, 5, 6])
-  expect(lineUp(meadow, [], ['a', 'b'])).toEqual(['a', 'b'])
-  expect(lineUp(mapFor(36).map.spots.meadow, ['!'], ['a', 'b'])).toEqual(['!', 'a', 'b'])
+  const { hall, meadow } = mapFor(82).map.spots
+  expect(lineUp(hall, ['!'], ['a', 'b'])).toEqual(['a', '!', 'b'])
+  expect(lineUp(hall, ['!'], ['a', 'b', 'c', 'd'])).toEqual(['a', '!', 'b'])
+  expect(lineUp(hall, [1, 2, 3, 4], [5])).toEqual([1, 2, 3])
+  expect(lineUp(hall, [], ['a', 'b'])).toEqual(['a', 'b'])
+  // In two rows it stands in the one behind, where its thought hides nobody.
+  for (const spot of [meadow, mapFor(36).map.spots.meadow]) {
+    expect(lineUp(spot, ['!'], ['a', 'b'])).toEqual(['a', '!', 'b'])
+    expect(lineUp(spot, ['!'], ['a', 'b', 'c', 'd', 'e'])).toEqual(['a', '!', 'b', 'c', 'd', 'e'])
+    expect(lineUp(spot, [1, 2, 3, 4], [5])).toEqual([1, 2, 3, 4, 5])
 
-  // There its thought is clear of the boards to the left and right of the meadow.
-  for (let others = 0; others <= 5; others++) {
-    const { map } = mapFor(82)
-    const row = lineUp(meadow, ['!'], Array.from({ length: others }, () => 'z'))
-    const seat = seatsOf(meadow, row.length)[row.indexOf('!')]!
-    const [thought] = thoughtsOf(map, meadow, [seat])
-    const { arena, harbour } = map.spots
-    // Its one line is far narrower than the room it is given.
-    const half = Math.min(thought!.width / 2, 60)
-    expect(thought!.x - half).toBeGreaterThan(arena.x + arena.board / 2 + 18)
-    expect(thought!.x + half).toBeLessThan(harbour.x - harbour.board / 2)
+    // And says all of it: no room is narrower than a thought by itself may have.
+    const seats = seatsOf(spot, 6)
+    expect(thoughtsOf(mapFor(82).map, spot, [seats[1]!])[0]!.width).toBeGreaterThan(190)
   }
 })
 
+test('on a panel with room for it the map lies: wider than high, all of it in sight', async () => {
+  // The room under the headings of a panel 720 pixels wide, in a window 1032 high.
+  for (const columns of [68, 82, 90, 105, 200]) {
+    const { map, scale } = mapFor(columns)
+    expect(map.width).toBeGreaterThan(map.height)
+    expect(map.height * scale).toBeLessThan(720)
+  }
+
+  expect(mapFor(90).map.height * mapFor(90).scale).toBeLessThan(620)
+})
+
 test('a name and its coin end above the board of the island', async () => {
-  for (const columns of [36, 47, 65, 82, 90]) {
+  for (const columns of [36, 47, 65, 68, 82, 90, 110]) {
     const { map, scale } = mapFor(columns)
 
     for (const spot of Object.values(map.spots)) {
@@ -436,12 +463,12 @@ test('a name and its coin end above the board of the island', async () => {
 })
 
 test('a thought hangs clear of the board of the island above', async () => {
-  for (const columns of [36, 40, 47, 65, 68, 72, 82, 85, 90, 95]) {
+  for (const columns of [36, 40, 47, 65, 68, 72, 82, 85, 88, 90, 95, 110]) {
     const { map, scale } = mapFor(columns)
-    const { library, forge, hall, arena, harbour } = map.spots
+    const { library, forge, hall, arena, harbour, meadow } = map.spots
     const size = Math.min(1.1, Math.max(0.85, scale))
     // A thought of three lines is 64 pixels tall, one of two 46, over puffs of 12.
-    const tall = 12 + (map.name === 'wide' && scale >= 1.08 ? 64 : 46)
+    const tall = 12 + (map.name === 'wide' && scale >= 0.97 ? 64 : 46)
     const pairs = [[arena, library], [harbour, forge], ...(map.name === 'narrow' ? [[library, hall]] : [])]
 
     for (const [below, above] of pairs) {
@@ -450,6 +477,13 @@ test('a thought hangs clear of the board of the island above', async () => {
       // The lettering ends 12 pixels under the board's middle, the last few of them empty.
       expect(top).toBeGreaterThanOrEqual(above!.sign * scale + 8)
     }
+
+    // On the meadow one only says that it is in trouble, in 26; and one held
+    // back by the top edge touches the tips of ears at most.
+    const back = (spot: typeof hall, cats: number) =>
+      Math.min(...seatsOf(spot, cats).map(({ y }) => y)) * scale - FEET * size + 2
+    expect(back(meadow, 6) - 12 - 26).toBeGreaterThanOrEqual(hall.sign * scale + 3)
+    expect(back(hall, 3) - tall).toBeGreaterThanOrEqual(-6)
   }
 })
 
@@ -468,7 +502,7 @@ test('the lead at work is counted, and a spacious panel lets a thought take two 
   await $.turn.start({ text: 'go', turnId: 't1' })
   const call = $.tool.call({ tool: 'Bash', command: 'npm test', description: 'run every check there is, then break copies on purpose' })
 
-  for (const [bodyColumns, lines] of [[36, undefined], [82, undefined], [95, 2]] as const) {
+  for (const [bodyColumns, lines] of [[36, undefined], [82, undefined], [92, 2]] as const) {
     const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, bodyColumns }, surface: 'desktop' })
     expect(await ui.find({ type: 'Text', text: /^กำลังทำงาน 1 · หลับ 5$/ })).toBeDefined()
     // It walks to the arena first.
