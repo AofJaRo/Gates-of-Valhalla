@@ -365,6 +365,21 @@ test('cats share a seat only when there are more of them than seats', async () =
   expect(gather([], forge, kindOf)).toEqual([])
 })
 
+test('on the map a cat goes by its god, and the name Claude gave it stands on its card', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  on('agent.list', () => ({
+    value: [{ ...SCOUT, id: 'n1', type: 'code-reviewer', name: 'release-note-writer' }],
+  }))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const alts = async () => (await ui.findAll({ type: 'Svg' })).map(({ props }) => String(props.alt))
+  expect(await alts()).toContain('วัลแคน')
+  expect((await alts()).filter(alt => /^releas/.test(alt))).toEqual([])
+  await ui.press({ key: 'cat-n1' })
+  expect(await ui.find({ type: 'Text', text: /^release-note-writer$/ })).toBeDefined()
+  await ui.unmount()
+})
+
 test('eight of a kind stand as one with their number, and their jobs turn one by one', async ($, on) => {
   mock.clock(on)
   mock.store(on)

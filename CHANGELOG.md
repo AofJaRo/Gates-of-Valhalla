@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.18.3 - 2026-12-23
+
+### Changed
+
+- On the map each cat always goes by its god's name. A name that Claude gave the agent, which used to stand there cut short, is on the cat's card. The pictures in the README show it.
+
 ## 1.18.2 - 2026-12-23
 
 ### Changed

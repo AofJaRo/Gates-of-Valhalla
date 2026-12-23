@@ -134,7 +134,6 @@ type SvgTag = Elements['desktop']['Svg']
 const MAX_CARDS = 8
 const MAX_LIVE_STEPS = 4
 const MAX_GEARS = 6
-const LONGEST_NAME = 10
 
 // See-through, so that each sits well on a light page and on a dark one. The
 // app's theme names (`surface-1`, `border`) are not colors a drawn Box knows.
@@ -196,10 +195,6 @@ const WORK_OF: Partial<Record<Place, Pose>> = {
   arena: 'typing',
   harbour: 'browsing',
 }
-
-/** A cat given a name of its own may have a long one; the card says it whole. */
-const clip = (name: string): string =>
-  [...name].length > LONGEST_NAME ? `${[...name].slice(0, LONGEST_NAME - 1).join('')}…` : name
 
 const lasted = (ms: number, words: Words): string => {
   const seconds = Math.max(0, Math.round(ms / 1000))
@@ -815,14 +810,11 @@ export const drawOffice = (
 
   const times = (cats: number): string => (cats > 1 ? ` ×${cats}` : '')
 
-  /** What all of these cats are called. */
-  const nameOf = (cards: Card[]): string => {
-    const [{ member }] = cards as [Card]
-
-    return cards.every(one => one.member.name === member.name)
-      ? member.name
-      : words.cats[tradeOf(member.type)].name
-  }
+  /**
+   * On the map a cat goes by its god, so that one sees which it is. A name that
+   * Claude gave the agent stands on its card, where there is room for it.
+   */
+  const godOf = (type: string | undefined): string => words.cats[tradeOf(type)].name
 
   /** The land, with every cat on the island of the work it is at. */
   const realm = () => {
@@ -854,7 +846,7 @@ export const drawOffice = (
     const cat = (key: string, cards: Card[], room: number) => {
       const [{ member, activity, pose }] = cards as [Card]
       const tone = ALARMS[pose] ?? catOf(member.type).coat
-      const name = nameOf(cards)
+      const name = godOf(member.type)
       const doing = `${name}${times(cards.length)} ${words.poses[pose].doing}`
       const paid = cards.reduce(
         (sum, one) => sum + (isBusy(one) && one.activity?.spent ? totalOf(one.activity.spent) : 0),
@@ -880,7 +872,7 @@ export const drawOffice = (
               ),
               doing,
             )}
-            {plate(clip(name), tone, room, paid > 0 ? short(paid) : undefined)}
+            {plate(name, tone, room, paid > 0 ? short(paid) : undefined)}
           </Box>
         </Button>
       )
@@ -961,7 +953,7 @@ export const drawOffice = (
         return undefined
       }
 
-      const name = `${clip(card ? nameOf(cards) : words.cats[tradeOf(type)].name)}${times(cards.length)}`
+      const name = `${godOf(type)}${times(cards.length)}`
       const mark = `${key} ${name} ${scale}`
       const before = underWay.get(walk)
       const drawn =
@@ -1199,7 +1191,7 @@ export const drawOffice = (
       <Box justifyContent="space-between" alignItems="center" gap="sm">
         <Button key="job-before" label={words.jobBefore} onPress={() => turn(-1)} />
         <Text size="caption" weight="medium" tabular>
-          {`${nameOf(herd)} · ${words.job(at + 1, herd.length)}`}
+          {`${godOf(card.member.type)} · ${words.job(at + 1, herd.length)}`}
         </Text>
         <Button key="job-after" label={words.jobAfter} onPress={() => turn(1)} />
       </Box>

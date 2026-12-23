@@ -70,7 +70,7 @@ Between two steps a cat thinks where it last worked. On its way it goes around t
 
 - **Thought bubble:** the kind of work and the step a cat is on.
 - **Coin:** the tokens it has used this turn.
-- **Click a cat:** opens its card, with its latest steps. Click again to close it. A sleeping cat with no work has no card.
+- **Click a cat:** opens its card, with its latest steps and the name Claude gave the agent, if any. Click again to close it. A sleeping cat with no work has no card.
 - **×n badge:** when an island is full, several cats of one god stand as one. Click it to go through their jobs one at a time.
 
 ![Finished work in the meadow, with ×4 badges and one job that stopped midway](docs/meadow.jpg)
