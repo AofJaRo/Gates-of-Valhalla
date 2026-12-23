@@ -1,9 +1,9 @@
 import { STYLE, dyeOf, heldOf, pictureOf } from './cast'
 import { type Cat, type Painted, catOf } from './cats'
 import type { Gear } from '../types'
-import { lettersOf } from './lettering'
+import { lettersOf, widthOf } from './lettering'
 import type { Pose } from './office'
-import { type Point, type Walk, milesOf } from './walk'
+import { type Leap, type Point, type Walk, comeTo, milesOf } from './walk'
 
 /**
  * One cat from ears to feet in every pose, and its walk, four steps side by
@@ -91,8 +91,26 @@ const looksOf = (way: Point[]): { isLeft: boolean; isAway: boolean }[] => {
 /** Over the head of a cat on its way, for a line of words. */
 const HEADROOM = 14
 
+/** How high a cat jumps where there is room over it, and how finely its rise is drawn. */
+const LEAP = 62
+const RISES = 8
+
+/** A throw's rise and fall, as far as it is within the walk: when, and what part of its height. */
+const archOf = ({ from, to }: Leap): { at: number; part: number }[] => {
+  const start = Math.max(0, from)
+
+  return Array.from({ length: RISES + 1 }, (_, one) => {
+    const at = start + (one / RISES) * (to - start)
+    const done = (at - from) / (to - from)
+
+    return { at, part: 4 * done * (1 - done) }
+  })
+}
+
+const LETTERS = 11
+
 const line = (y: number, text: string): string =>
-  text && lettersOf(text, { x: 0, y, size: 11, most: Infinity }, { fill: '#FFF6DC', edge: '#161D42' })
+  text && lettersOf(text, { x: 0, y, size: LETTERS, most: Infinity }, { fill: '#FFF6DC', edge: '#161D42' })
 
 /**
  * A cat on its way, as one picture as large as the way: it moves by itself, so
@@ -104,7 +122,7 @@ const line = (y: number, text: string): string =>
 export const walkerOf = (
   type: string | undefined,
   name: string,
-  walk: Pick<Walk, 'lasts'> & { way: Point[] },
+  walk: Omit<Walk, 'startedAt' | 'way'> & { way: Point[] },
   size: number,
   gone: number,
   errand = '',
@@ -114,9 +132,19 @@ export const walkerOf = (
   const { dye, tint } = tintOf(hue)
   const { way } = walk
   const miles = milesOf(way)
-  const x = Math.min(...way.map(one => one.x)) - 40 * size
-  const y = Math.min(...way.map(one => one.y)) - (FEET + HEADROOM) * size
-  const width = Math.max(...way.map(one => one.x)) + 40 * size - x
+  // Room for the cat, and for its words where they are wider.
+  const side = Math.max(40, ...[name, errand].map(text => widthOf(text, LETTERS) / 2 + 2)) * size
+  const x = Math.min(...way.map(one => one.x)) - side
+  const leaps = walk.leaps.map(leap => {
+    const arch = archOf(leap).map(one => ({ ...one, y: comeTo(way, one.at / walk.lasts).y }))
+    const room = Math.min(...arch.map(one => one.y)) / size - FEET - HEADROOM
+    const height = Math.max(0, Math.min(LEAP, room))
+
+    return arch.map(({ at, part, y }) => ({ at, up: part * height, top: y - part * height * size }))
+  })
+  const y =
+    Math.min(...way.map(one => one.y), ...leaps.flat().map(({ top }) => top)) - (FEET + HEADROOM) * size
+  const width = Math.max(...way.map(one => one.x)) + side - x
   const height = Math.max(...way.map(one => one.y)) + 22 * size - y
   const step = ({ x: across, y: down }: Point): string =>
     `transform:translate(${(across - x).toFixed(1)}px,${(down - y).toFixed(1)}px)`
@@ -141,6 +169,11 @@ export const walkerOf = (
     strips
       .map(side => held(side, ({ isAway }) => `opacity:${isAway === (side === 'back') ? 1 : 0}`))
       .join('')
+  const rises = leaps
+    .flat()
+    .map(({ at, up }) => `${((at / walk.lasts) * 100).toFixed(1)}%{transform:translateY(${(-up).toFixed(1)}px)}`)
+    .join('')
+  const leaping = rises && `@keyframes leap{${rises}}.leap{animation:leap ${pace}}`
   // A face stays the right way round.
   const body = figure
     ? `<g class="look"><svg x="-38" y="${TOP - FEET}" width="${SPRITE.width}" height="${SPRITE.height}"><g${tint}>${strips.map(side => `<g class="${side}"><image class="stride" width="${SPRITE.width * 4}" height="${SPRITE.height}" href="${webp(figure[side === 'back' ? 'away' : 'walk'])}"/></g>`).join('')}</g></svg></g>`
@@ -151,6 +184,6 @@ export const walkerOf = (
     y,
     width,
     height,
-    source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width.toFixed(1)} ${height.toFixed(1)}"><style>${WALK_STYLE}@keyframes go{${go}}.go{${step(way.at(-1)!)};animation:go ${pace}}${turns}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>${dye}<g class="go"><g transform="scale(${size.toFixed(3)})">${SHADE}<g class="tread">${body}</g>${line(18, name)}${line(-FEET - 1, errand)}</g></g></svg>`,
+    source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width.toFixed(1)} ${height.toFixed(1)}"><style>${WALK_STYLE}@keyframes go{${go}}.go{${step(way.at(-1)!)};animation:go ${pace}}${turns}${leaping}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>${dye}<g class="go"><g transform="scale(${size.toFixed(3)})">${SHADE}<g class="leap"><g class="tread">${body}</g>${line(18, name)}${line(-FEET - 1, errand)}</g></g></g></svg>`,
   }
 }

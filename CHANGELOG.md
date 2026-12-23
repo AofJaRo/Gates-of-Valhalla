@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.18.0 - 2026-12-23
+
+### Added
+
+- A walking cat no longer goes straight through the others. It takes the bridge with fewer cats in the way, goes around behind one that stands alone, and jumps over those it cannot go around. When two cats meet on their way, one jumps over the other.
+
+### Fixed
+
+- Long words over a cat on a short walk are no longer cut off at the sides.
+
 ## 1.17.5 - 2026-12-23
 
 ### Changed

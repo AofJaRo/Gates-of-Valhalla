@@ -972,7 +972,7 @@ export const drawOffice = (
               ...walkerOf(
                 type,
                 name,
-                { lasts: walk.lasts, way: walk.way.map(pixels) },
+                { ...walk, way: walk.way.map(pixels) },
                 size,
                 now - walk.startedAt,
                 card && thoughtOf(card, words)?.title,

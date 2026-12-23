@@ -123,13 +123,10 @@ test('cats in a row stand alternately further back and further forward, one alon
 })
 
 test('every bridge begins and ends on the ground of its islands', async () => {
-  // Half as wide as each is drawn, by gates-of-valhalla-art/iso/compose.py.
-  const halves = { wide: { hall: 118, meadow: 128, rest: 110 }, narrow: { hall: 96, meadow: 160, rest: 85 } }
-
-  for (const { name, spots, bridges } of [mapFor(82).map, mapFor(36).map]) {
+  for (const { spots, bridges } of [mapFor(82).map, mapFor(36).map]) {
     for (const { place, x, y } of bridges.flat()) {
-      const half = place === 'hall' || place === 'meadow' ? halves[name][place] : halves[name].rest
-      const [across, down] = [Math.abs(x - spots[place].x) / half, Math.abs(y - spots[place].y) / half]
+      const { grass } = spots[place]
+      const [across, down] = [Math.abs(x - spots[place].x) / grass, Math.abs(y - spots[place].y) / grass]
 
       if (place === 'meadow') {
         // Not a diamond: nearly round.

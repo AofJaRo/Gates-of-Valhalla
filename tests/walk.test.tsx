@@ -2,8 +2,9 @@ import type { AgentInfo } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
 import { figureOf, walkerOf } from '../hooks/figure'
-import { type Place, type Stop, mapFor, seatsOf } from '../hooks/map'
-import { type Seat, comeTo, milesOf, settle } from '../hooks/walk'
+import { widthOf } from '../hooks/lettering'
+import { type Place, type Realm, type Stop, isOnGrass, mapFor, seatsOf } from '../hooks/map'
+import { type Seat, type Walk, comeTo, milesOf, settle } from '../hooks/walk'
 
 const { map: WIDE } = mapFor(82)
 const { map: NARROW } = mapFor(36)
@@ -149,13 +150,166 @@ test('a step aside on the same island goes straight', async () => {
   expect(comeTo(walk!.way, 0.5)).toMatchObject({ x: 115, y: 150 })
 })
 
+/** Everyone's seat with so many on each island, every cat of a kind of its own. */
+const crowded = (land: Realm, most: number): Seat[] =>
+  (Object.keys(land.spots) as Place[]).flatMap(place =>
+    seatsOf(land.spots[place], most).map((at, one) => {
+      const key = `${place}${one}`
+
+      return { key, kind: key, at: { place, ...at } }
+    }),
+  )
+
+const walked = (land: Realm, others: Seat[], from: Stop, to: Stop): Walk => {
+  const first = settle(undefined, land, [...others, seat('w', from)], 0)
+
+  return settle(first, land, [...others, seat('w', to)], 0).cats.w!.walk!
+}
+
+/** For how long it has its feet on the ground and another cat right where it is. */
+const throughFor = ({ way, lasts, leaps }: Walk, others: Seat[]): number =>
+  Array.from({ length: Math.ceil(lasts / 20) }, (_, at) => at * 20).filter(now => {
+    const { x, y } = comeTo(way, now / lasts)
+
+    return (
+      !leaps.some(({ from, to }) => from <= now && now <= to) &&
+      others.some(({ at }) => Math.abs(at.x - x) < 40 && at.y - y < 30 && y - at.y < 60)
+    )
+  }).length * 20
+
+/** What is wrong with the walks from an island to any other, with so many cats on each. */
+const faultsOf = (land: Realm, place: Place, most: number): string[] => {
+  const all = crowded(land, most)
+  const ends = land.bridges.flat()
+
+  return all.filter(({ at }) => at.place === place).flatMap(start =>
+    all
+      .filter(({ at }) => at.place !== place)
+      .flatMap(end => {
+        const others = all.filter(one => one !== start && one !== end)
+        const walk = walked(land, others, start.at, end.at)
+        const { way, lasts, leaps } = walk
+        const faults = [
+          throughFor(walk, others) > 40 && 'goes through a cat',
+          way.slice(1, -1).some(stop => !ends.includes(stop) && !isOnGrass(land, stop)) &&
+            'leaves the grass',
+          leaps.some(
+            ({ from, to }, at) =>
+              to - from <= 80 || from < (leaps[at - 1]?.to ?? 0) || to > lasts,
+          ) && 'jumps where it cannot',
+        ]
+
+        return faults.flatMap(fault => (fault ? [`${start.key} to ${end.key} ${fault}`] : []))
+      }),
+  )
+}
+
+for (const land of [WIDE, NARROW]) {
+  for (const place of Object.keys(land.spots) as Place[]) {
+    test(`no cat from the ${place} walks through one that stands, on the ${land.name} map`, async () => {
+      expect([1, 9].flatMap(most => faultsOf(land, place, most))).toEqual([])
+    })
+  }
+}
+
+test('a cat goes around one alone, over a row of them, or by another bridge', async () => {
+  const [from, to] = (['library', 'forge'] as const).map(place => ({
+    place,
+    ...seatsOf(WIDE.spots[place], 1)[0]!,
+  })) as [Stop, Stop]
+  const inHall = (count: number) =>
+    crowded(WIDE, count).filter(({ at }) => at.place === 'hall')
+  const over = (walk: Walk) => new Set(walk.way.map(({ place }) => place))
+
+  const [zeus] = inHall(1)
+  const around = walked(WIDE, [zeus!], from, to)
+  expect(around.leaps).toEqual([])
+  expect(over(around)).toContain('hall')
+  // Behind it, where the one who looks sees it pass.
+  expect(comeTo(around.way, 0.5).y).toBeLessThanOrEqual(zeus!.at.y - 30)
+
+  expect(over(walked(WIDE, inHall(3), from, to))).toContain('meadow')
+  const all = crowded(WIDE, 9).filter(({ at }) => at.place === 'hall' || at.place === 'meadow')
+  expect(walked(WIDE, all, from, to).leaps.length).toBeGreaterThanOrEqual(2)
+})
+
+test('one that leaves its row goes over the neighbor that closes the gap', async () => {
+  const row = seatsOf(WIDE.spots.library, 2).map(at => ({ place: 'library' as const, ...at }))
+  const [alone] = seatsOf(WIDE.spots.library, 1)
+  const [far] = seatsOf(WIDE.spots.arena, 1)
+  const cat = (key: string, at: Stop) => ({ key, kind: key, at })
+
+  // Whichever of the two is listed first.
+  for (const order of [[0, 1], [1, 0]]) {
+    const pick = (seats: Seat[]) => order.map(at => seats[at]!)
+    const first = settle(undefined, WIDE, pick([cat('a', row[0]!), cat('b', row[1]!)]), 0)
+    const next = pick([cat('a', on('arena', far!.x, far!.y)), cat('b', on('library', alone!.x, alone!.y))])
+    const { a, b } = settle(first, WIDE, next, 0).cats
+    expect(b!.walk!.leaps).toEqual([])
+    expect(a!.walk!.leaps.length).toBeGreaterThanOrEqual(1)
+  }
+})
+
+test('of two cats that meet on a bridge one jumps, and one sent elsewhere in the air comes down', async () => {
+  const [hall] = seatsOf(WIDE.spots.hall, 1)
+  const [library] = seatsOf(WIDE.spots.library, 1)
+  const [one, other] = [on('hall', hall!.x, hall!.y), on('library', library!.x, library!.y)]
+  const cat = (key: string, at: Stop) => ({ key, kind: key, at })
+  const first = settle(undefined, WIDE, [cat('a', one), cat('b', other)], 0)
+  const met = settle(first, WIDE, [cat('a', other), cat('b', one)], 0)
+  expect(met.cats.a!.walk!.leaps).toEqual([])
+  const [leap] = met.cats.b!.walk!.leaps
+  expect(leap!.from).toBeLessThan(met.cats.b!.walk!.lasts / 2)
+  expect(leap!.to).toBeGreaterThan(met.cats.b!.walk!.lasts / 2)
+
+  const now = leap!.from + 100
+  const back = settle(met, WIDE, [cat('a', other), cat('b', other)], now).cats.b!.walk!
+  expect(back.startedAt).toBe(now)
+  expect(back.leaps[0]).toEqual({ from: -100, to: leap!.to - now })
+})
+
+test('a jump is drawn from the ground up and down again, within the picture', async () => {
+  const way = [{ x: 100, y: 300 }, { x: 500, y: 300 }]
+  const drawn = (y: number, leaps: { from: number; to: number }[] = []) =>
+    walkerOf('Explore', 'a', { way: way.map(({ x }) => ({ x, y })), lasts: 1000, leaps }, 1, 0)
+  const rises = (source: string) =>
+    [...(source.match(/@keyframes leap\{((?:[\d.]+%\{[^}]*\})*)\}/)?.[1] ?? '').matchAll(/([\d.]+)%\{transform:translateY\((-?[\d.]+)px/g)].map(
+      ([, at, up]) => [Number(at), Math.abs(Number(up))],
+    )
+
+  const high = drawn(300, [{ from: 200, to: 600 }])
+  expect(rises(high.source)[0]).toEqual([20, 0])
+  expect(rises(high.source)[4]).toEqual([40, 62])
+  expect(rises(high.source).at(-1)).toEqual([60, 0])
+  expect(high.y).toBe(drawn(300).y - 62)
+  expect(drawing(drawn(300).source)).not.toContain('keyframes leap')
+
+  // One taken over in the air is at once as high as it was.
+  expect(rises(drawn(300, [{ from: -200, to: 200 }]).source)[0]).toEqual([0, 62])
+  expect(rises(drawn(300, [{ from: -100, to: 300 }]).source)[0]).toEqual([0, 46.5])
+  // On its way up a hill it is at its highest after the middle of the jump.
+  const uphill = walkerOf(
+    'Explore',
+    'a',
+    { way: [{ x: 100, y: 900 }, { x: 100, y: 500 }], lasts: 1000, leaps: [{ from: 500, to: 1000 }] },
+    1,
+    0,
+  )
+  expect(uphill.y).toBeLessThan(700 - 100 - 62 - 82 - 14)
+  // Long words over a short walk are not cut off at its sides.
+  const wordy = walkerOf('Explore', 'a', { way: [way[0]!], lasts: 1000, leaps: [] }, 1, 0, 'Waiting for your answer')
+  expect(wordy.width).toBeGreaterThan(widthOf('Waiting for your answer', 11))
+  // Under the upper edge of the map there is less room.
+  expect(drawn(120, [{ from: 200, to: 600 }]).y).toBeGreaterThanOrEqual(0)
+})
+
 test('the picture of a walk holds the whole way and picks up where it was', async () => {
   for (const type of [undefined, 'Explore', 'Plan', 'general-purpose', 'Antigravity', 'x', 'yy']) {
     for (const [from, to] of [
       [{ x: 100, y: 200 }, { x: 540, y: 570 }],
       [{ x: 540, y: 570 }, { x: 100, y: 200 }],
     ] as const) {
-      const walk = { way: [from, { x: 320, y: 300 }, to], lasts: 2800 }
+      const walk = { way: [from, { x: 320, y: 300 }, to], lasts: 2800, leaps: [] }
       const { source, x, y, width, height } = walkerOf(type, 'A & <b>', walk, 1, 700)
       expect(x).toBeLessThanOrEqual(60)
       expect(x + width).toBeGreaterThanOrEqual(580)
@@ -174,7 +328,7 @@ test('the picture of a walk holds the whole way and picks up where it was', asyn
 test('a cat looks where it goes: turned to the left, and from behind on the way up', async () => {
   const at = (x: number, y: number) => ({ x, y })
   const drawn = (...way: { x: number; y: number }[]) =>
-    walkerOf('Explore', 'a', { way, lasts: 1000 }, 1, 0).source
+    walkerOf('Explore', 'a', { way, lasts: 1000, leaps: [] }, 1, 0).source
   const strips = (source: string) => source.match(/class="stride"/g)!.length
   const framesOf = (source: string, name: string) =>
     source.match(new RegExp(`@keyframes ${name}\\{((?:[\\d.]+%\\{[^}]*\\})*)\\}`))?.[1]
@@ -277,4 +431,37 @@ test('on the panel a woken cat walks, can be pressed on the way, and arrives', a
   await clock.advance(3600)
   expect(await walks()).toBe(0)
   expect(await ui.find({ type: 'Button', key: 'cat-a1' })).toBeDefined()
+})
+
+test('on the panel a jump is drawn', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  let team: AgentInfo[] = []
+  on('agent.list', () => ({ value: team }))
+  const ui = await $.ui.mount({
+    plugin: 'gates-of-valhalla',
+    component: 'Pane',
+    requestId: 'gates-of-valhalla',
+    surface: 'desktop',
+    props: {
+      title: 'office',
+      isFocused: false,
+      bodyColumns: 82,
+      placement: 'dock',
+      scroll: { offset: 0, bodyRows: 30 },
+      view: {},
+    },
+  })
+
+  for (const [at, type] of ['Explore', 'Plan', 'x', 'general-purpose'].entries()) {
+    team = [...team, { ...SCOUT, id: `a${at}`, startTime: at, type }]
+    await ui.press({ key: 'cat-main' })
+    await clock.advance(300)
+  }
+
+  const pictures = (await ui.findAll({ type: 'Svg' })) as { props?: { source?: string } }[]
+  const moving = pictures.filter(({ props }) => props?.source?.includes('@keyframes go{'))
+  expect(moving.some(({ props }) => props?.source?.includes('@keyframes leap{'))).toBe(true)
+  await ui.unmount()
 })

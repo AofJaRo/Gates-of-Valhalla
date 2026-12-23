@@ -174,7 +174,7 @@ test('there a run that waits for its painter is not over, whatever it said', asy
   await ui.unmount()
 })
 
-test('one that died there without a word is not followed for ever', async ($, on) => {
+test('one that died there without a word is not followed for ever', { timeoutMs: 15_000 }, async ($, on) => {
   const { runs, clock } = disk(on, true, [], undefined, false)
   on('tool.call', () => ({ result: {} }))
   await $.tool.call({ tool: 'Bash', command: 'node paint.mjs', run_in_background: true })

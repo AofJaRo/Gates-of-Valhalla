@@ -66,7 +66,7 @@ You can use these names in the chat. When you write "Have Hermes look for it", t
 | Harbour | Searching the web |
 | Meadow | Asleep, or finished |
 
-Between two steps a cat thinks where it last worked.
+Between two steps a cat thinks where it last worked. On its way it goes around the other cats, or jumps over them.
 
 - **Thought bubble:** the kind of work and the step a cat is on.
 - **Coin:** the tokens it has used this turn.

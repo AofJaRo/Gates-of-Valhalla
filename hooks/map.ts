@@ -43,6 +43,8 @@ export type Spot = {
   rows: number
   /** From the middle of one cat to the next, wide enough for its name. */
   pitch: number
+  /** From its middle to the end of its grass, to the left and to the right. */
+  grass: number
 }
 
 /** A point of the land, on the island it belongs to. */
@@ -68,12 +70,12 @@ const WIDE: Realm = {
   width: 720,
   height: 614,
   spots: {
-    hall: { x: 360, y: 150, sign: 258, board: 124, perRow: 3, rows: 1, pitch: 72 },
-    library: { x: 112, y: 174, sign: 282, board: 134, perRow: 3, rows: 1, pitch: 72 },
-    forge: { x: 608, y: 174, sign: 282, board: 134, perRow: 3, rows: 1, pitch: 72 },
-    arena: { x: 112, y: 452, sign: 560, board: 134, perRow: 3, rows: 1, pitch: 72 },
-    harbour: { x: 608, y: 452, sign: 560, board: 134, perRow: 3, rows: 1, pitch: 72 },
-    meadow: { x: 360, y: 452, sign: 592, board: 124, perRow: 3, rows: 2, pitch: 80 },
+    hall: { x: 360, y: 150, sign: 258, board: 124, perRow: 3, rows: 1, pitch: 72, grass: 118 },
+    library: { x: 112, y: 174, sign: 282, board: 134, perRow: 3, rows: 1, pitch: 72, grass: 110 },
+    forge: { x: 608, y: 174, sign: 282, board: 134, perRow: 3, rows: 1, pitch: 72, grass: 110 },
+    arena: { x: 112, y: 452, sign: 560, board: 134, perRow: 3, rows: 1, pitch: 72, grass: 110 },
+    harbour: { x: 608, y: 452, sign: 560, board: 134, perRow: 3, rows: 1, pitch: 72, grass: 110 },
+    meadow: { x: 360, y: 452, sign: 592, board: 124, perRow: 3, rows: 2, pitch: 80, grass: 128 },
   },
   bridges: [
     [{ place: 'library', x: 192, y: 187 }, { place: 'hall', x: 280, y: 166 }],
@@ -90,12 +92,12 @@ const NARROW: Realm = {
   width: 320,
   height: 1204,
   spots: {
-    hall: { x: 160, y: 130, sign: 236, board: 118, perRow: 3, rows: 1, pitch: 76 },
-    library: { x: 80, y: 392, sign: 498, board: 88, perRow: 2, rows: 1, pitch: 68 },
-    forge: { x: 240, y: 484, sign: 590, board: 88, perRow: 2, rows: 1, pitch: 68 },
-    arena: { x: 80, y: 644, sign: 750, board: 88, perRow: 2, rows: 1, pitch: 68 },
-    harbour: { x: 240, y: 736, sign: 842, board: 88, perRow: 2, rows: 1, pitch: 68 },
-    meadow: { x: 160, y: 1020, sign: 1172, board: 100, perRow: 3, rows: 2, pitch: 90 },
+    hall: { x: 160, y: 130, sign: 236, board: 118, perRow: 3, rows: 1, pitch: 76, grass: 96 },
+    library: { x: 80, y: 392, sign: 498, board: 88, perRow: 2, rows: 1, pitch: 68, grass: 85 },
+    forge: { x: 240, y: 484, sign: 590, board: 88, perRow: 2, rows: 1, pitch: 68, grass: 85 },
+    arena: { x: 80, y: 644, sign: 750, board: 88, perRow: 2, rows: 1, pitch: 68, grass: 85 },
+    harbour: { x: 240, y: 736, sign: 842, board: 88, perRow: 2, rows: 1, pitch: 68, grass: 85 },
+    meadow: { x: 160, y: 1020, sign: 1172, board: 100, perRow: 3, rows: 2, pitch: 90, grass: 160 },
   },
   bridges: [
     [{ place: 'hall', x: 118, y: 164 }, { place: 'library', x: 124, y: 376 }],
@@ -104,6 +106,14 @@ const NARROW: Realm = {
     [{ place: 'arena', x: 118, y: 666 }, { place: 'harbour', x: 202, y: 714 }],
     [{ place: 'harbour', x: 192, y: 760 }, { place: 'meadow', x: 192, y: 926 }],
   ],
+}
+
+/** Whether a cat can put its feet there. The meadow is nearly round, the others are diamonds. */
+export const isOnGrass = ({ spots }: Pick<Realm, 'spots'>, { place, x, y }: Stop): boolean => {
+  const spot = spots[place]
+  const [across, down] = [Math.abs(x - spot.x) / spot.grass, Math.abs(y - spot.y) / spot.grass]
+
+  return place === 'meadow' ? across < 0.9 && down < 0.6 : across + down / 0.577 < 1
 }
 
 /** From one row of cats to the next, in the map's own units. */
