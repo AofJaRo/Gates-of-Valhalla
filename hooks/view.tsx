@@ -893,8 +893,6 @@ export const drawOffice = (
     }
 
     const standing = places.map(place => {
-      // Plaques side by side may touch, not lap.
-      const room = Math.round(land.spots[place].pitch * scale)
       const cats = herdsOf(land, place).map(herd => {
         const type = herd[0]!.type
         const cards = herd.flatMap(({ card }) => card ?? [])
@@ -910,11 +908,18 @@ export const drawOffice = (
           card: cards[0],
           cards,
           among: ids.slice(1),
-          drawn: () => (cards.length > 0 ? cat(key, cards, room) : sleeper(type!, room)),
+          drawn: (room: number) =>
+            cards.length > 0 ? cat(key, cards, room) : sleeper(type!, room),
         }
       })
       const spot = land.spots[place]
       const seats = seatsOf(spot, cats.length)
+      // Plaques side by side may touch, not lap; a cat alone in its row has all of it.
+      const roomAt = (seat: number): number => {
+        const isAlone = seats.filter(at => isBeside(at, seats[seat]!)).length === 1
+
+        return Math.round(spot.pitch * scale * (isAlone ? spot.perRow : 1))
+      }
       // Whoever calls for the person has a seat before all others.
       const calls = ({ card }: (typeof cats)[number]) => card !== undefined && needsLook(card.pose)
       const inOrder = lineUp(spot, cats.filter(calls), cats.filter(one => !calls(one)))
@@ -924,7 +929,7 @@ export const drawOffice = (
         left:
           cats.reduce((sum, { cards }) => sum + Math.max(1, cards.length), 0) -
           inOrder.reduce((sum, { cards }) => sum + Math.max(1, cards.length), 0),
-        seated: seats.map((at, one) => ({ ...inOrder[one]!, at })),
+        seated: seats.map((at, one) => ({ ...inOrder[one]!, at, room: roomAt(one) })),
       }
     })
 
@@ -1074,12 +1079,12 @@ export const drawOffice = (
               .filter(({ key }) => standers[key]?.walk === undefined)
               // Those in front hide a little of those behind.
               .toSorted((one, other) => one.at.y - other.at.y)
-              .map(({ key, at, drawn }) =>
+              .map(({ key, at, room, drawn }) =>
                 hang(
                   `seat-${key}`,
                   at.x / land.width,
                   at.y * scale - FEET * size,
-                  drawn(),
+                  drawn(room),
                 ),
               ),
             left > 0 &&

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.18.4 - 2026-12-23
+
+### Fixed
+
+- On a narrow panel the names of the cats and of the islands are no longer cut short. A cat alone on its island has the whole width for its name, and where cats stand side by side the letters are smaller instead.
+
 ## 1.18.3 - 2026-12-23
 
 ### Changed

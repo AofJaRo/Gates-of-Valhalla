@@ -380,6 +380,24 @@ test('on the map a cat goes by its god, and the name Claude gave it stands on it
   await ui.unmount()
 })
 
+test('a cat alone on its island has room for its name at full size, and one beside another has it smaller', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  on('agent.list', () => ({ value: [{ ...SCOUT, id: 's1' }] }))
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 24 } })
+  const plaques = async (name: string) =>
+    (await ui.findAll({ type: 'Svg' })).filter(({ props }) => props.alt === name).map(({ props }) => String(props.source))
+  // Hermes is by himself, and Minerva sleeps between two others.
+  const [alone, among] = [await plaques('เฮอร์มีส'), await plaques('มิเนอร์วา')]
+  expect(alone).toHaveLength(1)
+  expect(alone[0]).toContain('aria-label="เฮอร์มีส"')
+  expect(alone[0]).toMatch(/scale\(0\.01300 0\.01300\)/)
+  expect(among).toHaveLength(1)
+  expect(among[0]).toContain('aria-label="มิเนอร์วา"')
+  expect(among[0]).not.toMatch(/scale\(0\.01300 0\.01300\)/)
+  await ui.unmount()
+})
+
 test('eight of a kind stand as one with their number, and their jobs turn one by one', async ($, on) => {
   mock.clock(on)
   mock.store(on)

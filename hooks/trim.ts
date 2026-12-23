@@ -1,5 +1,5 @@
 import { PLAQUE, PURSE, TABLET } from './art/trims'
-import { lettersOf, widthOf } from './lettering'
+import { leastOf, lettersOf, widthOf } from './lettering'
 
 /** The panel's own cat details, drawn since no element has them. */
 
@@ -102,17 +102,25 @@ const stretched = (
 
 const PLATE = 24
 const LAUREL = 12
+/** What the laurels take of a plaque's width. */
+const WREATH = 19
 
-/** A cat's name on blue enamel between laurels, a stone of its own color above. */
+/**
+ * A cat's name on blue enamel between laurels, a stone of its own color above.
+ * The name is whole at any width: where it cannot be, the plaque passes `most`.
+ */
 export const plaqueOf = (name: string, coat: string, size: number, most = Infinity): Trim => {
-  const width = Math.round(Math.min(most, Math.max(46, widthOf(name, size) + 23)))
+  const width = Math.max(
+    Math.ceil(leastOf(name) + WREATH),
+    Math.round(Math.min(most, Math.max(46, widthOf(name, size) + 23))),
+  )
   const middle = width / 2
   const stone = `<path d="M${middle - 4.5} 1.700H${middle + 4.5}L${middle} 5.600z" fill="${coat}" stroke="#7A4A12" stroke-width=".8" stroke-linejoin="round"/>`
 
   return drawn(
     width,
     PLATE,
-    `<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset=".25" stop-color="#FFFFFF"/><stop offset="1" stop-color="#FFD98A"/></linearGradient>${stretched(PLAQUE, { left: LAUREL, right: LAUREL }, width, PLATE)}${stone}${lettersOf(name, { x: middle, y: PLATE / 2 + size * 0.42, size, most: width - 19 }, { fill: 'url(#g)', edge: '#161D42' })}`,
+    `<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset=".25" stop-color="#FFFFFF"/><stop offset="1" stop-color="#FFD98A"/></linearGradient>${stretched(PLAQUE, { left: LAUREL, right: LAUREL }, width, PLATE)}${stone}${lettersOf(name, { x: middle, y: PLATE / 2 + size * 0.42, size, most: width - WREATH }, { fill: 'url(#g)', edge: '#161D42' })}`,
   )
 }
 

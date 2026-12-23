@@ -2,7 +2,8 @@ import { expect, test } from 'claude-code/testing'
 
 import { MITR } from '../hooks/art/letters'
 import { lettersOf, widthOf } from '../hooks/lettering'
-import { plaqueOf, purseOf, tabletOf } from '../hooks/trim'
+import { mapFor } from '../hooks/map'
+import { plaqueOf, purseOf, signOf, tabletOf } from '../hooks/trim'
 import { WORDS } from '../hooks/words'
 
 const PIECE = /<image x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"/g
@@ -25,10 +26,13 @@ test('words too long for their place are drawn closer together, and none breaks 
   const close = lettersOf('Zeus the king', { ...at, most: wide * 0.9 }, PLAIN)
   expect(close).toContain('scale(0.01080 0.01200)')
   expect(said(close)).toBe('Zeus the king')
-  // Any closer it could not be read: it loses its end instead.
+  // Any closer it could not be read: it is smaller instead, and at last it loses its end.
+  const small = lettersOf('Zeus the king', { ...at, most: wide * 0.7 }, PLAIN)
+  expect(small).toContain('scale(0.00840 0.01050)')
+  expect(said(small)).toBe('Zeus the king')
   const cut = said(lettersOf('AskUserQuestion', { ...at, most: 40 }, PLAIN))!
   expect(cut).toMatch(/^AskU.*…$/)
-  expect(widthOf(cut, 12) * 0.8).toBeLessThanOrEqual(40)
+  expect(widthOf(cut, 9) * 0.8).toBeLessThanOrEqual(40)
   expect(said(lettersOf('a]]>\u0001b\uD83D"c', { ...at, most: 90 }, PLAIN))).toBe('a]]&gt;b&quot;c')
   expect(lettersOf('<😀 & 1', { ...at, most: 90 }, PLAIN)).toContain('>&lt;😀 &amp; 1</text>')
 })
@@ -87,7 +91,7 @@ test('the marks of Thai give way to each other and to a tall letter', async () =
 test('a frame of any size is whole: its pieces reach all four edges and none is turned about', async () => {
   const frames = [
     plaqueOf('ซุส', '#fff', 13),
-    plaqueOf('release-no…', '#fff', 13, 58),
+    plaqueOf('Minerva', '#fff', 13, 58),
     purseOf('7'),
     purseOf('1.25M'),
     tabletOf(54, 26, 'x', 12),
@@ -105,5 +109,29 @@ test('a frame of any size is whole: its pieces reach all four edges and none is 
     expect(source.length).toBeLessThan(12_000)
   }
 
-  expect(plaqueOf('release-no…', '#fff', 13, 58).width).toBe(58)
+  expect(plaqueOf('Minerva', '#fff', 13, 58).width).toBe(58)
+})
+
+test('the name of an island is whole from the usual width on, in every language', async () => {
+  const { map, scale } = mapFor(32)
+
+  for (const [language, { places }] of Object.entries(WORDS)) {
+    for (const place of Object.keys(map.spots) as (keyof typeof map.spots)[]) {
+      const board = Math.round(map.spots[place].board * scale - 10)
+      expect(said(signOf(places[place], board).source), language).toBe(places[place])
+    }
+  }
+})
+
+test('a god’s name is whole on its plaque in every language, however little room there is', async () => {
+  for (const { cats } of Object.values(WORDS)) {
+    for (const { name } of Object.values(cats)) {
+      for (const room of [34, 46, 54, 60, 72, 200]) {
+        const { source, width } = plaqueOf(name, '#fff', 13, room)
+        expect(said(source)).toBe(name)
+        // Where cats stand two abreast it passes its place by its laurels at most.
+        expect(width).toBeLessThanOrEqual(Math.max(room, 56))
+      }
+    }
+  }
 })

@@ -103,18 +103,17 @@ const escaped = (text: string): string =>
 
 /** Letters narrower than this share of their width are hard to read. */
 const TIGHTEST = 0.8
+/** And so are letters smaller than this. */
+const SMALLEST = 9
 
-/** The words, or as many of their letters as can be read in a place so wide. */
+/** The least width in which these words can be read whole. */
+export const leastOf = (text: string): number => widthOf(text, SMALLEST) * TIGHTEST
+
+/** As many of the letters as can be read in a place too narrow for them all. */
 const cutTo = (text: string, size: number, most: number): string => {
-  const room = most / TIGHTEST
-
-  if (widthOf(text, size) <= room) {
-    return text
-  }
-
   const letters = [...text]
 
-  while (letters.length > 1 && widthOf(`${letters.join('')}…`, size) > room) {
+  while (letters.length > 1 && widthOf(`${letters.join('')}…`, size) * TIGHTEST > most) {
     letters.pop()
   }
 
@@ -126,13 +125,20 @@ const EDGE = 7
 
 export type Ink = { fill: string; edge?: string }
 
-/** One line of words about `x`, drawn closer together and then cut where they would pass `most`. */
+/**
+ * One line of words about `x`. Where they would pass `most` they are drawn closer
+ * together, then smaller, and only then cut.
+ */
 export const lettersOf = (
   whole: string,
-  { x, y, size, most }: { x: number; y: number; size: number; most: number },
+  { x, y, size: full, most }: { x: number; y: number; size: number; most: number },
   { fill, edge }: Ink,
 ): string => {
-  const text = cutTo(cleaned(whole), size, most)
+  const words = cleaned(whole)
+  const size = Math.min(full, Math.max(SMALLEST, most / (widthOf(words, 1) * TIGHTEST)))
+  const text = size > SMALLEST || leastOf(words) <= most ? words : cutTo(words, size, most)
+  /** Smaller letters stand higher, to have their middle where it was. */
+  const foot = y - (full - size) * 0.36
   const squeeze = Math.min(1, most / widthOf(text, size))
   const line = (width: number): string =>
     edge
@@ -151,10 +157,10 @@ export const lettersOf = (
       .join('')
     const start = x - (mitr.wide * scale * squeeze) / 2
 
-    return `<path aria-label="${escaped(text)}" transform="translate(${start.toFixed(2)} ${y.toFixed(2)}) scale(${(scale * squeeze).toFixed(5)} ${scale.toFixed(5)})" fill="${fill}"${line(1000 / EDGE)} d="${way}"/>`
+    return `<path aria-label="${escaped(text)}" transform="translate(${start.toFixed(2)} ${foot.toFixed(2)}) scale(${(scale * squeeze).toFixed(5)} ${scale.toFixed(5)})" fill="${fill}"${line(1000 / EDGE)} d="${way}"/>`
   }
 
   const fit = squeeze < 1 ? ` textLength="${most.toFixed(1)}" lengthAdjust="spacingAndGlyphs"` : ''
 
-  return `<text aria-label="${escaped(text)}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" text-anchor="middle" font-family="${FACES}" font-size="${size}" font-weight="700" fill="${fill}"${line(size / EDGE)}${fit}>${escaped(text)}</text>`
+  return `<text aria-label="${escaped(text)}" x="${x.toFixed(1)}" y="${foot.toFixed(1)}" text-anchor="middle" font-family="${FACES}" font-size="${+size.toFixed(2)}" font-weight="700" fill="${fill}"${line(size / EDGE)}${fit}>${escaped(text)}</text>`
 }
