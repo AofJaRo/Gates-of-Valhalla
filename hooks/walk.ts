@@ -12,8 +12,9 @@ export type Point = { x: number; y: number }
 export type Leap = { from: number; to: number }
 
 export type Walk = {
-  /** From its start to its end, by way of the bridges' ends. */
+  /** From its start to its end, by way of the bridges' ends and around other cats. */
   way: Stop[]
+  /** Later than it was drawn for one that lets others go first. */
   startedAt: number
   /** In milliseconds. */
   lasts: number
@@ -56,7 +57,7 @@ const lengthOf = (way: Point[]): number => milesOf(way).at(-1) ?? 0
 /** Where the walk has come to, `share` of it done, and which stop comes next. */
 export const comeTo = (way: Point[], share: number): Point & { next: number } => {
   const miles = milesOf(way)
-  const gone = share * miles.at(-1)!
+  const gone = Math.min(1, Math.max(0, share)) * miles.at(-1)!
   const next = Math.max(
     1,
     miles.findIndex((mile, at) => at > 0 && mile >= gone),
@@ -172,6 +173,10 @@ const wayOf = (land: Land, from: Stop, to: Stop, others: Stop[]): Stop[] =>
     others,
   )
 
+/** The bridge that this spot is on, if any. */
+const bridgeAt = ({ bridges }: Land, spot: Point): Bridge | undefined =>
+  bridges.find(([one, other]) => apart(one, spot) + apart(spot, other) - apart(one, other) < 0.1)
+
 /** From the middle of a walk: on a bridge, off it by whichever end is the better. */
 const turn = (
   land: Land,
@@ -182,13 +187,20 @@ const turn = (
 ): Stop[] => {
   const { x, y, next } = comeTo(way, (now - startedAt) / lasts)
   const [behind, ahead] = [way[next - 1]!, way[next]!]
+  // One that turned about on a bridge before is still on it on its first stretch.
+  const ends =
+    behind.place !== ahead.place
+      ? [ahead, behind]
+      : next === 1
+        ? bridgeAt(land, { x, y })
+        : undefined
 
-  if (behind.place === ahead.place) {
+  if (ends === undefined) {
     return wayOf(land, { place: ahead.place, x, y }, to, others)
   }
 
   return bestOf(
-    [ahead, behind].map(end => [
+    ends.map(end => [
       { place: end.place, x, y },
       ...wayOf(land, end, to, others),
     ]),
@@ -196,7 +208,7 @@ const turn = (
   )
 }
 
-const isWalking = ({ walk }: Stander, now: number): boolean =>
+export const isWalking = ({ walk }: Stander, now: number): boolean =>
   walk !== undefined && now < walk.startedAt + walk.lasts
 
 const TICK = 20
@@ -205,71 +217,138 @@ const QUICKEST = 380
 /** Two who go side by side for longer than this go together. */
 const TOGETHER = 1200
 
+/** So near a cat, another does not put its feet down between two jumps. */
+const ON_TOES = 32
+/** A cat lets others go first for at most so long, and tries no finer than this. */
+const PATIENCE = 1200
+const PAUSE = 100
+/** Better so long at the side of another than wait for as much longer. */
+const HASTE = 0.2
+
+/** Where a cat is at each tick from now on, and whether it walks then. */
+type Track = { at: Point; walks: boolean }[]
+
+const trackOf = (stander: Stander, now: number): Track => {
+  const { at, walk } = stander
+
+  return Array.from({ length: (LONGEST + PATIENCE) / TICK + 1 }, (_, tick) => {
+    const then = now + tick * TICK
+
+    return walk && isWalking(stander, then)
+      ? { at: comeTo(walk.way, (then - walk.startedAt) / walk.lasts), walks: true }
+      : { at, walks: false }
+  })
+}
+
+const stepsOf = ({ way, lasts }: Walk): Point[] =>
+  Array.from({ length: Math.floor(lasts / TICK) + 1 }, (_, tick) =>
+    comeTo(way, (tick * TICK) / lasts),
+  )
+
+/** When a cat with these steps, `late` ticks from now, is close to another, and if it can jump over. */
+const meetingOf = (steps: Point[], track: Track, late: number) => {
+  const all = steps.flatMap((step, tick) => {
+    const { at, walks } = track[Math.min(late + tick, track.length - 1)]!
+
+    return isAt(step, at, ABREAST)
+      ? [{ tick, walks, gap: apart(step, at), isClose: isAt(step, at, CLOSE) }]
+      : []
+  })
+  const isLong = all.length > 0 && (all.at(-1)!.tick - all[0]!.tick) * TICK > TOGETHER
+  // Those who go together part when the first of them sits down.
+  const near = isLong ? all.filter(({ walks }) => !walks) : all
+  const [first, last] = [near[0]?.tick, near.at(-1)?.tick]
+
+  // It comes out from behind one it started at, or stops beside one at its end.
+  const canJump =
+    first !== undefined &&
+    last !== undefined &&
+    !(first === 0 && near[0]!.isClose) &&
+    last !== steps.length - 1 &&
+    (last - first) * TICK <= TOGETHER &&
+    near.some(({ isClose }) => isClose)
+
+  return { all, near, canJump }
+}
+
+/** How long a cat goes through others on their way, with no jump that would help. */
+const crushOf = (steps: Point[], tracks: Track[], late: number): number =>
+  tracks.reduce((sum, track) => {
+    const { all, near, canJump } = meetingOf(steps, track, late)
+    const through = all.filter(one => one.walks && one.isClose && !(canJump && near.includes(one)))
+
+    return sum + through.length * TICK
+  }, 0)
+
+/** How long a cat waits before it sets out, for those on their way to be out of its own. */
+const waitOf = (walk: Walk, tracks: Track[]): number => {
+  const steps = stepsOf(walk)
+
+  return Array.from({ length: PATIENCE / PAUSE + 1 }, (_, one) => one * PAUSE)
+    .map(wait => ({ wait, cost: crushOf(steps, tracks, wait / TICK) + HASTE * wait }))
+    .reduce((best, one) => (one.cost < best.cost ? one : best)).wait
+}
+
 /**
  * The jumps of a walk: over each cat that it would go through, standing or on a
- * walk of its own. In a row of them it lands between one and the next.
+ * walk of its own. In a row of them it lands between one and the next, where
+ * there is room for its feet.
  */
-const leapsOf = (
-  { way, startedAt, lasts }: Walk,
-  others: Stander[],
-  inAir: Leap | undefined,
-): Leap[] => {
-  const ticks = Array.from({ length: Math.floor(lasts / TICK) + 1 }, (_, at) => at * TICK)
-  const steps = ticks.map(tick => ({ tick, at: comeTo(way, tick / lasts) }))
+const leapsOf = (walk: Walk, tracks: Track[], late: number, inAir: Leap | undefined): Leap[] => {
+  const steps = stepsOf(walk)
+  const met = tracks
+    .flatMap(track => {
+      const { near, canJump } = meetingOf(steps, track, late)
 
-  const met = others
-    .flatMap(other => {
-      const near = steps.flatMap(({ tick, at }) => {
-        const now = startedAt + tick
-        const its = isWalking(other, now)
-          ? comeTo(other.walk!.way, (now - other.walk!.startedAt) / other.walk!.lasts)
-          : other.at
-
-        return isAt(at, its, ABREAST)
-          ? [{ tick, gap: apart(at, its), isClose: isAt(at, its, CLOSE) }]
-          : []
-      })
-      const [first, last] = [near[0]?.tick, near.at(-1)?.tick]
-
-      // It comes out from behind one it started at, or stops beside one at its end.
-      if (
-        first === undefined ||
-        last === undefined ||
-        (first === 0 && near[0]!.isClose) ||
-        last === ticks.at(-1) ||
-        last - first > TOGETHER ||
-        !near.some(({ isClose }) => isClose)
-      ) {
+      if (!canJump) {
         return []
       }
 
-      const over = near.reduce((least, one) => (one.gap < least.gap ? one : least)).tick
+      const over = near.reduce((least, one) => (one.gap < least.gap ? one : least)).tick * TICK
 
       return [
         {
           over,
-          from: Math.max(0, Math.min(first, over - QUICKEST / 2)),
-          to: Math.min(lasts, Math.max(last, over + QUICKEST / 2)),
+          lastOver: over,
+          from: Math.max(0, Math.min(near[0]!.tick * TICK, over - QUICKEST / 2)),
+          to: Math.min(walk.lasts, Math.max(near.at(-1)!.tick * TICK, over + QUICKEST / 2)),
         },
       ]
     })
     .sort((one, other) => one.over - other.over)
 
-  // Those that stand together are cleared in one.
+  /** The spot between two jumps with the most room to all cats. */
+  const landingOf = (from: number, to: number): { at: number; room: number } =>
+    steps
+      .map((step, tick) => ({ step, tick }))
+      .filter(({ tick }) => tick * TICK >= from && tick * TICK <= to)
+      .map(({ step, tick }) => ({
+        at: tick * TICK,
+        room: Math.min(
+          ...tracks.map(track => apart(step, track[Math.min(late + tick, track.length - 1)]!.at)),
+        ),
+      }))
+      .reduce((best, one) => (one.room > best.room ? one : best))
+
+  // Those that stand together are cleared in one, and so are those with no room in between.
   const apiece = met.reduce<typeof met>((all, one) => {
     const last = all.at(-1)
+    const isOne =
+      last !== undefined &&
+      (one.over - last.lastOver < QUICKEST / 2 ||
+        (last.to > one.from && landingOf(last.lastOver, one.over).room < ON_TOES))
 
-    return last && one.over - last.over < QUICKEST / 2
-      ? [...all.slice(0, -1), { ...last, to: Math.max(last.to, one.to) }]
+    return isOne
+      ? [...all.slice(0, -1), { ...last, lastOver: one.over, to: Math.max(last.to, one.to) }]
       : [...all, one]
   }, [])
 
-  const leaps = apiece.map(({ over, from, to }, at) => {
+  const leaps = apiece.map(({ over, lastOver, from, to }, at) => {
     const [before, after] = [apiece[at - 1], apiece[at + 1]]
 
     return {
-      from: before && before.to > from ? (before.over + over) / 2 : from,
-      to: after && after.from < to ? (over + after.over) / 2 : to,
+      from: before && before.to > from ? landingOf(before.lastOver, over).at : from,
+      to: after && after.from < to ? landingOf(lastOver, after.over).at : to,
     }
   })
 
@@ -300,6 +379,7 @@ export const settle = (
   const crowdOf = (key: string): Stander | undefined =>
     Object.values(before ?? {}).find(({ among }) => among?.includes(key))
 
+  const settingOut: { key: string; isOnItsWay: boolean }[] = []
   const cats = seats.map(({ key, kind, at, among, enters }): [string, Stander] => {
     const cat = { kind, at, ...(among && { among }) }
     const other = gone.findIndex(one => one.kind === kind)
@@ -330,6 +410,8 @@ export const settle = (
       Math.min(LONGEST, Math.max(SHORTEST, lengthOf(way) / SPEED)),
     )
 
+    settingOut.push({ key, isOnItsWay: walk !== undefined && now > walk.startedAt })
+
     const spent = walk ? now - walk.startedAt : 0
     const leap = walk?.leaps.find(({ from, to }) => from < spent && spent < to)
 
@@ -340,30 +422,59 @@ export const settle = (
         walk: {
           way,
           startedAt: now,
-          lasts,
+          // It comes down before it sits down.
+          lasts: Math.max(lasts, leap ? Math.ceil(leap.to - spent) : 0),
           leaps: leap ? [{ from: leap.from - spent, to: leap.to - spent }] : [],
         },
       },
     ]
   })
 
-  for (const [at, [, stander]] of cats.entries()) {
-    const { walk } = stander
+  const ground = Object.fromEntries(cats)
+  const tracks = Object.fromEntries(cats.map(([key, stander]) => [key, trackOf(stander, now)]))
+  const lastsOf = (key: string): number => ground[key]!.walk!.lasts
+  // Who is under way cannot wait; of the others, those with the longest way go first.
+  const inTurn = settingOut.toSorted(
+    (one, other) =>
+      Number(other.isOnItsWay) - Number(one.isOnItsWay) || lastsOf(other.key) - lastsOf(one.key),
+  )
 
-    if (walk?.startedAt !== now) {
-      continue
+  inTurn.forEach(({ key, isOnItsWay }, turn) => {
+    if (isOnItsWay) {
+      return
     }
 
-    // Of two that set off together and meet, one jumps: the one that goes further.
-    const others = cats
-      .filter(([, { walk: its }], one) =>
-        its?.startedAt === now && its.lasts === walk.lasts
-          ? one < at
-          : one !== at && !(its?.startedAt === now && its.lasts > walk.lasts),
-      )
-      .map(([, other]) => other)
-    stander.walk = { ...walk, leaps: leapsOf(walk, others, walk.leaps[0]) }
-  }
+    const isLater = new Set(inTurn.slice(turn).map(one => one.key))
+    const stander = ground[key]!
+    const walk = stander.walk!
+    const wait = waitOf(
+      walk,
+      Object.keys(tracks).flatMap(one => (isLater.has(one) ? [] : [tracks[one]!])),
+    )
+    stander.walk = { ...walk, startedAt: now + wait }
+    tracks[key] = trackOf(stander, now)
+  })
 
-  return { map: land.name, cats: Object.fromEntries(cats) }
+  // Of two that set off together and meet, one jumps: the one that goes further.
+  inTurn.forEach(({ key }, turn) => {
+    const rank = (one: string) => inTurn.findIndex(other => other.key === one)
+    const jumpsOver = (one: string): boolean =>
+      one !== key &&
+      (rank(one) < 0 ||
+        lastsOf(one) < lastsOf(key) ||
+        (lastsOf(one) === lastsOf(key) && rank(one) < turn))
+    const stander = ground[key]!
+    const walk = stander.walk!
+    stander.walk = {
+      ...walk,
+      leaps: leapsOf(
+        walk,
+        Object.keys(tracks).flatMap(one => (jumpsOver(one) ? [tracks[one]!] : [])),
+        (walk.startedAt - now) / TICK,
+        walk.leaps[0],
+      ),
+    }
+  })
+
+  return { map: land.name, cats: ground }
 }

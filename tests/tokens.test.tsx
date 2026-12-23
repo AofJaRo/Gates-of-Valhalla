@@ -49,7 +49,13 @@ const STEP = { turnId: 't', index: 0, model: 'm', messageCount: 1 }
 const seat = (on: On) => {
   const clock = mock.clock(on)
   mock.store(on)
-  on('agent.list', () => ({ value: [THOR] }))
+  /** Each drawing asks once who is at work. */
+  let drawings = 0
+  on('agent.list', () => {
+    drawings += 1
+
+    return { value: [THOR] }
+  })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
   let release = () => {}
@@ -63,7 +69,7 @@ const seat = (on: On) => {
     return { ...e, answer: '', toolUses: [], stopReason: 'end_turn', usage: spent }
   })
 
-  return { clock, release: () => release() }
+  return { clock, release: () => release(), drawings: () => drawings }
 }
 
 test('the counter runs while a cat works, and the round is summed up after', async ($, on) => {
@@ -105,6 +111,35 @@ test('the counter runs while a cat works, and the round is summed up after', asy
   // The next round starts from nothing.
   await $.turn.start({ text: 'go', turnId: 'v' })
   expect(await counted()).toEqual([])
+  await ui.unmount()
+})
+
+test('the counter waits while a cat is on its way, and goes on when it is there', async ($, on) => {
+  const { clock, release, drawings } = seat(on)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 82 } } as never)
+  const pictures = async () =>
+    ((await ui.findAll({ type: 'Svg' })) as unknown as { props: { source: string; alt: string } }[]).map(one => one.props)
+  const isWalking = async () => (await pictures()).some(({ source }) => source.includes('@keyframes go{'))
+  const isCounted = async () => (await pictures()).some(({ alt }) => /600/.test(alt))
+
+  // Its turn wakes the lead, which walks out of the meadow.
+  await $.turn.start({ text: 'go', turnId: 't' })
+  expect(await isWalking()).toBe(true)
+  const stream = $.turn.step(STEP)
+  const heard = (async () => {
+    for await (const _ of stream);
+  })()
+  const before = drawings()
+  await clock.advance(1000)
+  expect(await isWalking()).toBe(true)
+  // The others close up, and are drawn as they arrive: all at 500, and one that waited at 750.
+  expect(drawings()).toBe(before + 2)
+  await clock.advance(5000)
+  expect(await isWalking()).toBe(false)
+  expect(await isCounted()).toBe(true)
+
+  release()
+  await heard
   await ui.unmount()
 })
 

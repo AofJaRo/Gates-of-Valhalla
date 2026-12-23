@@ -30,8 +30,8 @@ export type Cat = {
   coat: string
   sheet: Sheet
   moves: Moves
-  /** The cat as it stands and walks on the map; its face in a ring until painted. */
-  figure?: Figure
+  /** The cat as it stands and walks on the map. */
+  figure: Figure
   /** How far the color of its enamel is turned, in degrees. */
   hue?: number
 }

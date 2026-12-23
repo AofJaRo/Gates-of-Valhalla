@@ -271,7 +271,7 @@ test('of two cats that meet on a bridge one jumps, and one sent elsewhere in the
 test('a jump is drawn from the ground up and down again, within the picture', async () => {
   const way = [{ x: 100, y: 300 }, { x: 500, y: 300 }]
   const drawn = (y: number, leaps: { from: number; to: number }[] = []) =>
-    walkerOf('Explore', 'a', { way: way.map(({ x }) => ({ x, y })), lasts: 1000, leaps }, 1, 0)
+    walkerOf('Explore', 'a', { way: way.map(({ x }) => ({ x, y })), lasts: 1000, leaps }, 1, 0, 720)
   const rises = (source: string) =>
     [...(source.match(/@keyframes leap\{((?:[\d.]+%\{[^}]*\})*)\}/)?.[1] ?? '').matchAll(/([\d.]+)%\{transform:translateY\((-?[\d.]+)px/g)].map(
       ([, at, up]) => [Number(at), Math.abs(Number(up))],
@@ -294,11 +294,16 @@ test('a jump is drawn from the ground up and down again, within the picture', as
     { way: [{ x: 100, y: 900 }, { x: 100, y: 500 }], lasts: 1000, leaps: [{ from: 500, to: 1000 }] },
     1,
     0,
+    720,
   )
   expect(uphill.y).toBeLessThan(700 - 100 - 62 - 82 - 14)
   // Long words over a short walk are not cut off at its sides.
-  const wordy = walkerOf('Explore', 'a', { way: [way[0]!], lasts: 1000, leaps: [] }, 1, 0, 'Waiting for your answer')
+  const wordy = walkerOf('Explore', 'a', { way: [way[0]!], lasts: 1000, leaps: [] }, 1, 0, 720, 'Waiting for your answer')
   expect(wordy.width).toBeGreaterThan(widthOf('Waiting for your answer', 11))
+  // Nor do they push the cat aside where it walks at the edge of the map.
+  const aside = walkerOf('Explore', 'a', { way: [{ x: 30, y: 300 }, { x: 700, y: 300 }], lasts: 1000, leaps: [] }, 1, 0, 720, 'Waiting for your answer')
+  expect([aside.x, aside.width]).toEqual([0, 720])
+  expect(aside.source).toContain('@keyframes go{0.0%{transform:translate(30.0px')
   // Under the upper edge of the map there is less room.
   expect(drawn(120, [{ from: 200, to: 600 }]).y).toBeGreaterThanOrEqual(0)
 })
@@ -310,7 +315,7 @@ test('the picture of a walk holds the whole way and picks up where it was', asyn
       [{ x: 540, y: 570 }, { x: 100, y: 200 }],
     ] as const) {
       const walk = { way: [from, { x: 320, y: 300 }, to], lasts: 2800, leaps: [] }
-      const { source, x, y, width, height } = walkerOf(type, 'A & <b>', walk, 1, 700)
+      const { source, x, y, width, height } = walkerOf(type, 'A & <b>', walk, 1, 700, 720)
       expect(x).toBeLessThanOrEqual(60)
       expect(x + width).toBeGreaterThanOrEqual(580)
       expect(y).toBeLessThanOrEqual(120)
@@ -328,8 +333,8 @@ test('the picture of a walk holds the whole way and picks up where it was', asyn
 test('a cat looks where it goes: turned to the left, and from behind on the way up', async () => {
   const at = (x: number, y: number) => ({ x, y })
   const drawn = (...way: { x: number; y: number }[]) =>
-    walkerOf('Explore', 'a', { way, lasts: 1000, leaps: [] }, 1, 0).source
-  const strips = (source: string) => source.match(/class="stride"/g)!.length
+    walkerOf('Explore', 'a', { way, lasts: 1000, leaps: [] }, 1, 0, 720).source
+  const strips = (source: string) => source.match(/<image /g)!.length
   const framesOf = (source: string, name: string) =>
     source.match(new RegExp(`@keyframes ${name}\\{((?:[\\d.]+%\\{[^}]*\\})*)\\}`))?.[1]
 
@@ -353,6 +358,99 @@ test('a cat looks where it goes: turned to the left, and from behind on the way 
   // A step aside in its row is no way up; one that goes straight up looks to where it goes next.
   expect(framesOf(drawn(at(0, 9), at(68, 0)), 'fore')).toBe('0.0%{opacity:1}100%{opacity:1}')
   expect(framesOf(drawn(at(50, 100), at(50, 0), at(0, 0)), 'look')).toStartWith('0.0%{transform:scaleX(-1)}')
+})
+
+test('a cat takes whole steps, and stands with its feet together at both ends', async () => {
+  const drawn = (to: number, gone = 0) =>
+    drawing(walkerOf('Explore', 'a', { way: [{ x: 50, y: 300 }, { x: 50 + to, y: 300 }], lasts: 1000, leaps: [] }, 1, gone, 720).source)
+  /** What is to be seen after so long: each picture of the strip, and how much of it. */
+  const seen = (source: string, after: number) => {
+    const at = (name: string) => {
+      const [, takes, delay, times] = source.match(
+        new RegExp(`\\.${name}\\{animation:${name} ([\\d.]+)ms [a-z-]+ (-?\\d+)ms ([\\d.]+) backwards\\}`),
+      )!
+      const runs = (after - Number(delay)) / Number(takes)
+
+      return runs >= Number(times) - 1e-3 ? 'over' : Math.max(0, runs) % 1
+    }
+    const picture = (name: string) => {
+      const share = at(name)
+      const [, frames] = source.match(new RegExp(`@keyframes ${name}\\{((?:[\\d.]+%\\{[^}]*\\})*)\\}`))!
+      const base = source.match(/\.at\{transform:translateX\((-?\d+)px\)\}/)![1]
+      const shown = [...frames!.matchAll(/translateX\((-?\d+)px\)/g)].map(([, x]) => x)
+
+      return Math.abs(Number(share === 'over' ? base : shown[Math.floor(share * 4)]) / 76)
+    }
+    const fade = at('to')
+
+    return fade === 'over' ? picture('at') : fade < 0.01 ? picture('was') : fade >= 0.55 ? picture('at') : undefined
+  }
+
+  for (const to of [10, 60, 100, 200, 333, 600]) {
+    // Every other picture has the feet together.
+    expect(seen(drawn(to), 0)! % 2).toBe(1)
+    expect(seen(drawn(to), 999)! % 2).toBe(1)
+    expect(seen(drawn(to), 1200)).toBe(seen(drawn(to), 999))
+    // One that lets others go first stands until then, and sets out from there.
+    expect(seen(drawn(to, -300), 0)).toBe(seen(drawn(to, -300), 300))
+    expect(seen(drawn(to, 400), 599)).toBe(seen(drawn(to), 999))
+  }
+
+  expect(drawn(100, -300)).toContain('go 1000ms linear 300ms both')
+})
+
+test('one that turns about twice on a bridge does not leave it for the sky', async () => {
+  for (const land of [WIDE, NARROW]) {
+    const onLand = (at: { x: number; y: number }) =>
+      (Object.keys(land.spots) as Place[]).some(place => isOnGrass(land, { place, ...at })) ||
+      // The planks of a bridge begin a little before the rim.
+      land.bridges.flat().some(end => Math.hypot(end.x - at.x, end.y - at.y) < 6) ||
+      land.bridges.some(
+        ([a, b]) =>
+          Math.hypot(a.x - at.x, a.y - at.y) + Math.hypot(b.x - at.x, b.y - at.y) <
+          Math.hypot(a.x - b.x, a.y - b.y) + 1.5,
+      )
+    const home = (place: Place) => [seat('a', on(place, land.spots[place].x, land.spots[place].y + 18))]
+
+    for (const [from, to] of land.bridges.map(([a, b]) => [a.place, b.place] as const)) {
+      for (const share of [0.3, 0.45, 0.6]) {
+        const off = settle(settle(undefined, land, home(from), 0), land, home(to), 0)
+        const first = share * off.cats.a!.walk!.lasts
+        const back = settle(off, land, home(from), first)
+
+        for (const place of Object.keys(land.spots) as Place[]) {
+          const { walk } = settle(back, land, home(place), first + 60).cats.a!
+          const astray = Array.from({ length: 101 }, (_, at) => comeTo(walk!.way, at / 100)).filter(
+            at => !onLand(at),
+          )
+          expect(astray).toEqual([])
+        }
+      }
+    }
+  }
+})
+
+test('of cats that set off for one island together, the later wait a little', async () => {
+  const kinds = ['a', 'b', 'c']
+  const row = (place: Place) =>
+    seatsOf(WIDE.spots[place], 3).map((at, one) => ({ key: kinds[one]!, kind: kinds[one]!, at: { place, ...at } }))
+  const { cats } = settle(settle(undefined, WIDE, row('library'), 0), WIDE, row('meadow'), 1000)
+  const walks = kinds.map(key => cats[key]!.walk!)
+  const waits = walks.map(({ startedAt }) => startedAt - 1000)
+  expect(Math.min(...waits)).toBe(0)
+  expect(Math.max(...waits)).toBeGreaterThan(0)
+  expect(Math.max(...waits)).toBeLessThanOrEqual(1200)
+
+  // While one waits it stands where it was, and is not sent off anew.
+  const late = kinds[waits.indexOf(Math.max(...waits))]!
+  const still = settle({ map: WIDE.name, cats }, WIDE, row('meadow'), 1050)
+  expect(still.cats[late]!.walk).toBe(cats[late]!.walk)
+  // Called elsewhere before it went, it goes from its seat.
+  const [other] = seatsOf(WIDE.spots.hall, 1)
+  const called = settle({ map: WIDE.name, cats }, WIDE, row('meadow').map(one => (one.key === late ? { ...one, at: { place: 'hall' as const, ...other! } } : one)), 1050)
+  // And it may have to wait there too: it is not on its way yet.
+  expect(called.cats[late]!.walk!.startedAt).toBeGreaterThanOrEqual(1050)
+  expect(called.cats[late]!.walk!.way[0]).toMatchObject({ x: cats[late]!.walk!.way[0]!.x, y: cats[late]!.walk!.way[0]!.y })
 })
 
 const SCOUT: AgentInfo = {
@@ -408,6 +506,9 @@ test('on the panel a woken cat walks, can be pressed on the way, and arrives', a
       .map(one => one.props?.source ?? '')
       .filter(source => source.includes('@keyframes go{'))
   const atFirst = await pictures()
+  // From when they set out, which is a little later for one that lets another go first.
+  const delays = (sources: string[]) =>
+    sources.map(source => Number(/linear (-?\d+)ms both/.exec(source)![1]))
   await clock.advance(200)
   await ui.press({ key: 'cat-main' })
   expect(await pictures()).toEqual(atFirst)
@@ -416,7 +517,7 @@ test('on the panel a woken cat walks, can be pressed on the way, and arrives', a
   await ui.press({ key: 'view' })
   const again = await pictures()
   expect(again.length).toBe(atFirst.length)
-  expect(again.every(source => source.includes('linear -200ms both'))).toBe(true)
+  expect(delays(again)).toEqual(delays(atFirst).map(at => at - 200))
   await ui.press({ key: 'cat-a1' })
   expect(await ui.find({ type: 'Text', text: /^find the config$/ })).toBeDefined()
 
@@ -426,9 +527,9 @@ test('on the panel a woken cat walks, can be pressed on the way, and arrives', a
   await ui.press({ key: 'cat-a1' })
   const later = await pictures()
   expect(later.length).toBe(atFirst.length)
-  expect(later.every(source => source.includes('linear -400ms both'))).toBe(true)
+  expect(delays(later)).toEqual(delays(atFirst).map(at => at - 400))
 
-  await clock.advance(3600)
+  await clock.advance(4800)
   expect(await walks()).toBe(0)
   expect(await ui.find({ type: 'Button', key: 'cat-a1' })).toBeDefined()
 })
@@ -464,4 +565,38 @@ test('on the panel a jump is drawn', async ($, on) => {
   const moving = pictures.filter(({ props }) => props?.source?.includes('@keyframes go{'))
   expect(moving.some(({ props }) => props?.source?.includes('@keyframes leap{'))).toBe(true)
   await ui.unmount()
+})
+
+test('signs that color a terminal do not empty the panel', async ($, on) => {
+  mock.clock(on)
+  mock.store(on)
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  const odd = 'find\u001B[31m the\u0007 con\u009Dfig'
+  on('agent.list', () => ({
+    value: [{ ...SCOUT, name: odd, description: odd, type: 'my\u0000 type' }],
+  }))
+
+  for (const surface of ['desktop', 'terminal'] as const) {
+    const ui = await $.ui.mount({
+      plugin: 'gates-of-valhalla',
+      component: 'Pane',
+      requestId: 'gates-of-valhalla',
+      surface,
+      props: {
+        title: 'office',
+        isFocused: false,
+        bodyColumns: 82,
+        placement: 'dock',
+        scroll: { offset: 0, bodyRows: 30 },
+        view: {},
+      },
+    } as never)
+
+    if (surface === 'desktop') {
+      await ui.press({ key: 'cat-a1' })
+    }
+
+    expect(await ui.find({ type: 'Text', text: /^find the config$/ })).toBeDefined()
+    await ui.unmount()
+  }
 })

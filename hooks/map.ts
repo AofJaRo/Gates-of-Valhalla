@@ -62,7 +62,7 @@ export type Realm = {
 }
 
 // The land is seen from the south, from high above: a square island looks like a
-// diamond, 0.577 as high as it is wide, and most bridges run along its sides.
+// diamond, 0.577 as high as it is wide.
 
 // Two rows of three, wider than high, so that all of it shows without scrolling.
 const WIDE: Realm = {

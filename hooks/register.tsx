@@ -40,6 +40,7 @@ import {
   startTool,
   startTurn,
 } from './office'
+import { readable } from './readable'
 import { activityOf, answerOf, folderOf, isBegunHere, runOf } from './run'
 import { teamNote } from './team'
 import {
@@ -51,7 +52,7 @@ import {
   forgetWalks,
 } from './view'
 import type { Realm } from './map'
-import { type Ground, type Seat, settle } from './walk'
+import { type Ground, type Seat, isWalking, settle } from './walk'
 import { WORDS, type Words, languageOf } from './words'
 
 const PANE = 'gates-of-valhalla'
@@ -146,6 +147,8 @@ const chosen = atom({ plugin: 'gates-of-valhalla', key: 'chosen' } as const, '')
 const arrivals = atom({ plugin: 'gates-of-valhalla', key: 'arrivals' } as const, 0)
 /** A walk is drawn a little past its end, never cut short of it. */
 const AFTER_WALK = 40
+/** Those who arrive within so long share one drawing: each could make a cat on its way stumble. */
+const TOGETHER = 250
 
 const unfolded = atom({ plugin: 'gates-of-valhalla', key: 'unfolded' } as const, [])
 
@@ -175,13 +178,13 @@ const leadIn = (words: Words): Member => ({
 
 const memberOfAgent = (agent: AgentInfo, words: Words): Member => {
   const trade = tradeOf(agent.type)
-  const { name, role } = words.cats[trade]
+  const { name } = words.cats[trade]
 
   return {
     id: agent.id,
     type: agent.type,
     name: agent.name ?? name,
-    detail: trade === 'subagent' ? agent.type : role,
+    detail: trade === 'subagent' ? agent.type : words.cats[trade].role,
     description: agent.description,
     startTime: agent.startTime,
     status: agent.status,
@@ -877,16 +880,19 @@ export const register: Register = on => {
     /** What the response came to so far, until the API tells at its end. */
     let guess = 0
     let told = 0
-    const tell = () => {
-      if (guess === told) {
+    const tell = async () => {
+      const now = await $.clock.now()
+
+      // A drawing now would make a cat on its way stumble.
+      if (guess === told || Object.values(ground?.cats ?? {}).some(one => isWalking(one, now))) {
         return
       }
 
       told = guess
       const soFar = plus(spent, { ...NOTHING, written: Math.round(guess) })
-      void update($, activities, all => spend(all, loop, soFar))
+      await update($, activities, all => spend(all, loop, soFar))
     }
-    const timer = $.clock.every(COUNT_EVERY, tell)
+    const timer = $.clock.every(COUNT_EVERY, () => void tell())
 
     try {
       for await (const chunk of next(e)) {
@@ -1237,12 +1243,14 @@ export const register: Register = on => {
 
   // Kept beside the state: a drawing may not write what it reads.
   let ground: Ground | undefined
+  /** When the drawings are due that show who has arrived. */
+  const due = new Set<number>()
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     // Asked for together: one after the other, each would wait its turn.
     const [
-      all, isOn, isTeam, open, visitors, shown, left, asking, paints,
-      offered, picked, spoken, viewed, inView, since, now, agents,
+      told, isOn, isTeam, open, present, shown, left, asking, paints,
+      catalog, picked, spoken, viewed, inView, since, now, agents,
     ] = await Promise.all([
       read($, activities),
       read($, isAntigravityOn),
@@ -1265,6 +1273,8 @@ export const register: Register = on => {
       read($, arrivals),
     ])
     const words = WORDS[spoken]
+    // All that others wrote and the panel shows.
+    const [all, visitors, offered] = readable([told, present, catalog] as const)
     const guest = visitors.find(one => one.id === shown)
 
     if (guest?.answer !== undefined) {
@@ -1285,10 +1295,10 @@ export const register: Register = on => {
       return drawAnswer(ui, page, ui.Svg)
     }
 
-    const members = [
+    const members = readable([
       ...agents.map(one => memberOfAgent(one, words)),
       ...visitors.map(one => memberOfGuest(one, words)),
-    ]
+    ])
     const isAway = e.props.view.agentId !== undefined
 
     const onFlip = async () => {
@@ -1418,13 +1428,24 @@ export const register: Register = on => {
           columns: e.props.bodyColumns,
           chosen: inView,
           onSeat: (map: Realm, seats: Seat[]) => {
+            const before = new Set(Object.values(ground?.cats ?? {}).map(({ walk }) => walk))
             ground = settle(ground, map, seats, now)
 
             for (const { walk } of Object.values(ground.cats)) {
-              if (walk?.startedAt === now) {
-                $.clock.after(walk.lasts + AFTER_WALK, () =>
-                  update($, arrivals, count => count + 1),
-                )
+              if (walk === undefined || before.has(walk)) {
+                continue
+              }
+
+              const over = walk.startedAt + walk.lasts + AFTER_WALK
+              const at = Math.ceil(over / TOGETHER) * TOGETHER
+
+              if (!due.has(at)) {
+                due.add(at)
+                $.clock.after(at - now, () => {
+                  due.delete(at)
+
+                  return update($, arrivals, count => count + 1)
+                })
               }
             }
 

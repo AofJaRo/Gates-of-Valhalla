@@ -975,6 +975,7 @@ export const drawOffice = (
                 { ...walk, way: walk.way.map(pixels) },
                 size,
                 now - walk.startedAt,
+                width,
                 card && thoughtOf(card, words)?.title,
               ),
             }

@@ -53,7 +53,6 @@ const TOOL_POSES: Record<string, Pose> = {
   generate_image: 'painting',
   search_web: 'browsing',
   read_url_content: 'browsing',
-  invoke_subagent: 'delegating',
 }
 
 const KEPT_STEPS = 12

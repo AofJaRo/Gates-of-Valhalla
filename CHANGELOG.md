@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.18.1 - 2026-12-23
+
+### Changed
+
+- Cats walk more smoothly. One step blends into the next, the number of steps goes by the distance, and a cat that arrives stands still instead of treading on the spot. The panel is also redrawn less often while a cat walks, as each redraw could make it stutter: the token count waits, and cats that arrive at about the same time share one.
+- Cats that set off together no longer walk inside one another for seconds: some wait up to 1.2 seconds for the others to go first.
+
+### Fixed
+
+- The panel no longer goes blank when the name or task of an agent holds control characters, such as terminal color codes.
+- A cat that changes its mind twice on a bridge no longer walks off it.
+- Long words over a cat at the edge of the map no longer push it to the side.
+- Between two jumps, a cat no longer lands on another. Nor does it walk through one that has just sat down.
+
 ## 1.18.0 - 2026-12-23
 
 ### Added

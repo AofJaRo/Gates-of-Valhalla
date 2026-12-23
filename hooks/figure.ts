@@ -1,5 +1,5 @@
 import { STYLE, dyeOf, heldOf, pictureOf } from './cast'
-import { type Cat, type Painted, catOf } from './cats'
+import { type Painted, catOf } from './cats'
 import type { Gear } from '../types'
 import { lettersOf, widthOf } from './lettering'
 import type { Pose } from './office'
@@ -18,18 +18,52 @@ export const FEET = 82
 const SPRITE = { width: 76, height: 78.5 }
 const TOP = FEET + 1 - SPRITE.height
 
+/** The pictures of a walk, in the order of the strip: at every other one the feet are together. */
+const STEPS = 4
+/** How far a cat gets with all four steps, in units of the map. */
+const PACES = 88
+
+/** The strip moved along to one of its pictures. */
+const showing = (step: number): string =>
+  `transform:translateX(-${SPRITE.width * (step % STEPS)}px)`
+
+/** The strip from one picture on, a step at a time. */
+const stepping = (from: number): string =>
+  Array.from({ length: STEPS + 1 }, (_, at) => `${(100 / STEPS) * at}%{${showing(from + at)}}`).join('')
+
+// One step gives way to the next by degrees: the two add up to one whole cat.
 const WALK_STYLE = `
-.stride{animation:stride .56s steps(4) infinite}
-.tread{animation:tread .28s ease-in-out infinite}
-@keyframes stride{to{transform:translateX(-${SPRITE.width * 4}px)}}
-@keyframes tread{50%{transform:translateY(-1.6px)}}
+.steps{isolation:isolate}
+.to,.from{mix-blend-mode:plus-lighter}
+.from{opacity:0}
+@keyframes was{${stepping(1)}}
+@keyframes at{${stepping(2)}}
+@keyframes to{0%{opacity:0}55%,100%{opacity:1}}
+@keyframes from{0%{opacity:1}55%,100%{opacity:0}}
+@keyframes tread{25%{transform:translateY(-1.6px)}75%{transform:translateY(.6px)}}
 `
 
-const webp = (data: string): string => `data:image/webp;base64,${data}`
+/**
+ * So many whole steps on a way so long, each as long as the next. It begins with
+ * the feet together, waits so too, and stands so when it is there.
+ */
+const gaitOf = (miles: number, lasts: number, delay: number): string => {
+  const halves = Math.max(1, Math.round((2 * miles) / PACES))
+  const half = lasts / halves
+  const run = (name: string, takes: number, times: number, pace: string): string =>
+    `.${name}{animation:${name} ${takes.toFixed(1)}ms ${pace} ${delay}ms ${times} backwards}`
 
-/** For a cat not yet painted whole: its face in a ring, standing where its feet would. */
-const faceOf = ({ sheet, coat }: Cat, picture: Painted, move: string): string =>
-  `<clipPath id="f"><circle cx="38" cy="50" r="27"/></clipPath><g clip-path="url(#f)"><g transform="translate(-1.600 20.500) scale(.6)"><image class="${move}" width="132" height="98" preserveAspectRatio="xMidYMid slice" href="${webp(sheet[picture])}"/></g></g><circle cx="38" cy="50" r="27" fill="none" stroke="${coat}" stroke-width="3"/>`
+  return (
+    `.at{${showing(1 + 2 * halves)}}` +
+    run('at', half * 2, halves / 2, 'step-end') +
+    run('was', half * 2, halves / 2, 'step-end') +
+    run('to', half / 2, halves * 2, 'linear') +
+    run('from', half / 2, halves * 2, 'linear') +
+    run('tread', half, halves, 'ease-in-out')
+  )
+}
+
+const webp = (data: string): string => `data:image/webp;base64,${data}`
 
 /** What a cat casts on the ground: the sun is at its right, behind the one who looks. */
 const SHADE =
@@ -57,14 +91,11 @@ export const figureOf = (
   /** How many it stands for. */
   count = 1,
 ): string => {
-  const one = catOf(type)
-  const { figure, hue } = one
+  const { figure, hue } = catOf(type)
   const { dye, tint } = tintOf(hue)
   const { picture, move } = pictureOf(pose)
   const { width, height } = FIGURE
-  const body = figure
-    ? `<image class="${move}" y="${TOP}" width="${SPRITE.width}" height="${SPRITE.height}" href="${webp(figure[picture])}"/>`
-    : faceOf(one, picture, move)
+  const body = `<image class="${move}" y="${TOP}" width="${SPRITE.width}" height="${SPRITE.height}" href="${webp(figure[picture])}"/>`
   const ring = isPicked
     ? `<ellipse cx="38" cy="${FEET - 2}" rx="27" ry="6.500" fill="${tone}" fill-opacity=".45" stroke="#fff" stroke-width="2"/>`
     : `<g transform="translate(38 ${FEET - 2})">${SHADE}</g>`
@@ -116,8 +147,10 @@ const line = (y: number, text: string): string =>
  * A cat on its way, as one picture as large as the way: it moves by itself, so
  * the panel is drawn once at the start and once at the end. One that is first
  * drawn later, as when the panel changes its width, tells how much of the walk
- * is `gone`. Lengths are in pixels, `size` of them to one
- * unit of the figure. What it is off to do, its `errand`, goes over its head.
+ * is `gone`; one that waits before it sets out, less than nothing. Lengths are
+ * in pixels, `size` of them to one unit of the figure, and the picture keeps
+ * within a map so far `across`. What it is off to do, its `errand`, goes over
+ * its head.
  */
 export const walkerOf = (
   type: string | undefined,
@@ -125,16 +158,16 @@ export const walkerOf = (
   walk: Omit<Walk, 'startedAt' | 'way'> & { way: Point[] },
   size: number,
   gone: number,
+  across: number,
   errand = '',
 ): { source: string; x: number; y: number; width: number; height: number } => {
-  const one = catOf(type)
-  const { figure, hue } = one
+  const { figure, hue } = catOf(type)
   const { dye, tint } = tintOf(hue)
   const { way } = walk
   const miles = milesOf(way)
   // Room for the cat, and for its words where they are wider.
   const side = Math.max(40, ...[name, errand].map(text => widthOf(text, LETTERS) / 2 + 2)) * size
-  const x = Math.min(...way.map(one => one.x)) - side
+  const x = Math.max(0, Math.min(...way.map(one => one.x)) - side)
   const leaps = walk.leaps.map(leap => {
     const arch = archOf(leap).map(one => ({ ...one, y: comeTo(way, one.at / walk.lasts).y }))
     const room = Math.min(...arch.map(one => one.y)) / size - FEET - HEADROOM
@@ -144,14 +177,15 @@ export const walkerOf = (
   })
   const y =
     Math.min(...way.map(one => one.y), ...leaps.flat().map(({ top }) => top)) - (FEET + HEADROOM) * size
-  const width = Math.max(...way.map(one => one.x)) + side - x
+  const width = Math.min(across, Math.max(...way.map(one => one.x)) + side) - x
   const height = Math.max(...way.map(one => one.y)) + 22 * size - y
-  const step = ({ x: across, y: down }: Point): string =>
-    `transform:translate(${(across - x).toFixed(1)}px,${(down - y).toFixed(1)}px)`
+  const step = ({ x: right, y: down }: Point): string =>
+    `transform:translate(${(right - x).toFixed(1)}px,${(down - y).toFixed(1)}px)`
   const shareOf = (at: number): string =>
     `${((miles[at]! / (miles.at(-1)! || 1)) * 100).toFixed(1)}%`
   const go = way.map((one, at) => `${shareOf(at)}{${step(one)}}`).join('')
-  const pace = `${walk.lasts}ms linear ${-Math.max(0, Math.round(gone))}ms both`
+  const delay = -Math.round(gone)
+  const pace = `${walk.lasts}ms linear ${delay}ms both`
   // Whole cats look where they go: what changes from stretch to stretch holds
   // until the next, and at the end stays as it is.
   const looks = looksOf(way)
@@ -174,16 +208,18 @@ export const walkerOf = (
     .map(({ at, up }) => `${((at / walk.lasts) * 100).toFixed(1)}%{transform:translateY(${(-up).toFixed(1)}px)}`)
     .join('')
   const leaping = rises && `@keyframes leap{${rises}}.leap{animation:leap ${pace}}`
-  // A face stays the right way round.
-  const body = figure
-    ? `<g class="look"><svg x="-38" y="${TOP - FEET}" width="${SPRITE.width}" height="${SPRITE.height}"><g${tint}>${strips.map(side => `<g class="${side}"><image class="stride" width="${SPRITE.width * 4}" height="${SPRITE.height}" href="${webp(figure[side === 'back' ? 'away' : 'walk'])}"/></g>`).join('')}</g></svg></g>`
-    : `<g transform="translate(-38 ${-FEET})">${faceOf(one, 'done', '')}</g>`
+  const strip = (side: 'fore' | 'back'): string => {
+    const id = `strip-${side}`
+
+    return `<g class="${side}"><g class="from"><g class="was"><image id="${id}" width="${SPRITE.width * STEPS}" height="${SPRITE.height}" href="${webp(figure[side === 'back' ? 'away' : 'walk'])}"/></g></g><g class="to"><g class="at"><use href="#${id}"/></g></g></g>`
+  }
+  const body = `<g class="look"><svg x="-38" y="${TOP - FEET}" width="${SPRITE.width}" height="${SPRITE.height}"><g${tint}><g class="steps">${strips.map(strip).join('')}</g></g></svg></g>`
 
   return {
     x,
     y,
     width,
     height,
-    source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width.toFixed(1)} ${height.toFixed(1)}"><style>${WALK_STYLE}@keyframes go{${go}}.go{${step(way.at(-1)!)};animation:go ${pace}}${turns}${leaping}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>${dye}<g class="go"><g transform="scale(${size.toFixed(3)})">${SHADE}<g class="leap"><g class="tread">${body}</g>${line(18, name)}${line(-FEET - 1, errand)}</g></g></g></svg>`,
+    source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width.toFixed(1)} ${height.toFixed(1)}"><style>${WALK_STYLE}${gaitOf(miles.at(-1)! / size, walk.lasts, delay)}@keyframes go{${go}}.go{${step(way.at(-1)!)};animation:go ${pace}}${turns}${leaping}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>${dye}<g class="go"><g transform="scale(${size.toFixed(3)})">${SHADE}<g class="leap"><g class="tread">${body}</g>${line(18, name)}${line(-FEET - 1, errand)}</g></g></g></svg>`,
   }
 }

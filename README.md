@@ -66,7 +66,7 @@ You can use these names in the chat. When you write "Have Hermes look for it", t
 | Harbour | Searching the web |
 | Meadow | Asleep, or finished |
 
-Between two steps a cat thinks where it last worked. On its way it goes around the other cats, or jumps over them.
+Between two steps a cat thinks where it last worked. On its way it goes around the other cats, or jumps over them. When several set off together, some wait a moment for the others to go first.
 
 - **Thought bubble:** the kind of work and the step a cat is on.
 - **Coin:** the tokens it has used this turn.
@@ -89,7 +89,7 @@ The map lies in two rows of islands and fits a panel without scrolling. On a pan
 
 ## Team mode
 
-Off by default. Its paw switch is in the panel, above the map or the cards, and stays as you leave it in later sessions. While it is on, every message you type carries a note asking Claude to share suitable work among its subagents. Small jobs stay with Zeus. Each subagent starts without your conversation and has to read for itself, so this uses more of your quota.
+Off by default. Its paw switch is in the panel, above the map or the cards, and stays as you leave it in later sessions. While it is on, every message you type, except a slash command, carries a note asking Claude to share suitable work among its subagents. Small jobs stay with Zeus. Each subagent starts without your conversation and has to read for itself, so this uses more of your quota.
 
 ## Google Antigravity (optional)
 
@@ -112,7 +112,7 @@ None of the three may run commands or call MCP servers.
 
 Below the switch are the remaining Gemini limits and the time each one resets. If you pick a model that is not Gemini, they are the limits of those models instead. They cover text models only. Pictures have a limit of their own that `agy` does not report, so the panel learns of it only when a picture is refused.
 
-The figures can be ten minutes old, or older in a chat where nothing happens, and may have been read by another of your chats: they share the last reading, which is kept on your computer. They are read again after each job and after each reset. If `agy` does not answer, the panel says so and offers **Try again**.
+The figures can be ten minutes old, or older in a chat where nothing happens, and may have been read by another of your chats: they share the last reading, which is kept on your computer. They are read again after each job and after each reset. If `agy` does not answer and there is no earlier reading, the panel says so and offers **Try again**.
 
 The model menu chooses the model for questions and edits. On **Automatic (by task)**, each kind of work uses its own default. A model picked there is used even when you name another in the chat.
 

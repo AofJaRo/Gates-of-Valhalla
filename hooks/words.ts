@@ -28,7 +28,9 @@ export type Words = {
    * here is one for `names.ts` to know. `name` and `duty` stand under a small
    * picture, a few letters each; `role` stands on its card.
    */
-  cats: Record<Trade, { name: string; role: string; duty: string }>
+  cats: Record<Exclude<Trade, 'subagent'>, { name: string; role: string; duty: string }> & {
+    subagent: { name: string; duty: string }
+  }
   /**
    * `doing` stands on a card while the cat is at it; `noun` is what a step of
    * that kind is called, empty where no tool leads there.
@@ -129,7 +131,7 @@ const th: Words = {
     Plan: { name: 'มิเนอร์วา', role: 'เทพีแห่งปัญญา', duty: 'วางแผน' },
     'general-purpose': { name: 'ธอร์', role: 'เทพสายฟ้า', duty: 'งานทั่วไป' },
     Antigravity: { name: 'อพอลโล', role: 'Antigravity', duty: 'Antigravity' },
-    subagent: { name: 'วัลแคน', role: 'เทพช่างเหล็ก', duty: 'งานเฉพาะทาง' },
+    subagent: { name: 'วัลแคน', duty: 'งานเฉพาะทาง' },
   },
   poses: {
     idle: { doing: 'งีบอยู่', noun: '' },
@@ -244,7 +246,7 @@ const en: Words = {
     Plan: { name: 'Minerva', role: 'Goddess of wisdom', duty: 'Plans' },
     'general-purpose': { name: 'Thor', role: 'Thunder god', duty: 'Any task' },
     Antigravity: { name: 'Apollo', role: 'Antigravity', duty: 'Antigravity' },
-    subagent: { name: 'Vulcan', role: 'Smith god', duty: 'Special jobs' },
+    subagent: { name: 'Vulcan', duty: 'Special jobs' },
   },
   poses: {
     idle: { doing: 'Napping', noun: '' },
@@ -356,7 +358,7 @@ const ja: Words = {
     Plan: { name: 'ミネルヴァ', role: '知恵の女神', duty: '計画' },
     'general-purpose': { name: 'トール', role: '雷神', duty: '作業全般' },
     Antigravity: { name: 'アポロ', role: 'Antigravity', duty: 'Antigravity' },
-    subagent: { name: 'ウルカヌス', role: '鍛冶の神', duty: '専門作業' },
+    subagent: { name: 'ウルカヌス', duty: '専門作業' },
   },
   poses: {
     idle: { doing: 'お昼寝中', noun: '' },
@@ -468,7 +470,7 @@ const zh: Words = {
     Plan: { name: '密涅瓦', role: '智慧女神', duty: '制定计划' },
     'general-purpose': { name: '托尔', role: '雷神', duty: '通用任务' },
     Antigravity: { name: '阿波罗', role: 'Antigravity', duty: 'Antigravity' },
-    subagent: { name: '伏尔甘', role: '锻造之神', duty: '专项任务' },
+    subagent: { name: '伏尔甘', duty: '专项任务' },
   },
   poses: {
     idle: { doing: '打盹中', noun: '' },
@@ -580,7 +582,7 @@ const ko: Words = {
     Plan: { name: '미네르바', role: '지혜의 여신', duty: '계획' },
     'general-purpose': { name: '토르', role: '천둥의 신', duty: '모든 작업' },
     Antigravity: { name: '아폴로', role: 'Antigravity', duty: 'Antigravity' },
-    subagent: { name: '불카누스', role: '대장장이 신', duty: '전문 작업' },
+    subagent: { name: '불카누스', duty: '전문 작업' },
   },
   poses: {
     idle: { doing: '낮잠 중', noun: '' },

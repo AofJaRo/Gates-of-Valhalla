@@ -121,7 +121,7 @@ declare module 'claude-code' {
       language: Language
       /** Whether the cats stand on the map or on cards. */
       view: View
-      /** The cat whose card lies under the map; empty for the lead's. */
+      /** The cat whose card lies under the map; empty for none. */
       chosen: string
       /** How many walks over the map have come to their end. */
       arrivals: number
