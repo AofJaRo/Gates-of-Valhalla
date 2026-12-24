@@ -284,8 +284,14 @@ const learnPainting = async (
   }
 }
 
-/** One picked that is gone is let go. */
-const knowModels = async ($: EngineInterface, known: Model[]): Promise<void> => {
+/** A Select takes 64 at the most, and one of them is "automatic". */
+const MODELS_AT_MOST = 63
+
+/** One picked that is gone is let go. A Select with an id twice would empty the panel. */
+const knowModels = async ($: EngineInterface, told: Model[]): Promise<void> => {
+  const known = told
+    .filter((one, at) => told.findIndex(({ id }) => id === one.id) === at)
+    .slice(0, MODELS_AT_MOST)
   asked.hasModels = true
   await update($, models, () => known)
   await update($, pick, was => (known.some(one => one.id === was) ? was : ''))
@@ -1357,8 +1363,13 @@ export const register: Register = on => {
     ])
     desk.drawn = {
       all: told,
-      // Only the desktop app has the map, with the card of the one that was pressed.
-      hasCard: loop => e.surface !== 'desktop' || viewed === 'cards' || loop === inView,
+      // Only the desktop app has the map, with the card of the one that was pressed. The
+      // lead's, once it is done, adds up what all of them used.
+      hasCard: loop =>
+        e.surface !== 'desktop' ||
+        viewed === 'cards' ||
+        inView === loop ||
+        (inView === MAIN && told[MAIN]?.phase === 'done'),
     }
     const words = WORDS[spoken]
     const opened = present.find(one => one.id === shown)

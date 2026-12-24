@@ -139,9 +139,11 @@ const archOf = ({ from, to }: Leap): { at: number; part: number }[] => {
 }
 
 const LETTERS = 11
+/** As wide as words over or under a cat get: every letter is drawn, and a picture may hold only so much. */
+const WIDEST = 200
 
 const line = (y: number, text: string): string =>
-  text && lettersOf(text, { x: 0, y, size: LETTERS, most: Infinity }, { fill: '#FFF6DC', edge: '#161D42' })
+  text && lettersOf(text, { x: 0, y, size: LETTERS, most: WIDEST }, { fill: '#FFF6DC', edge: '#161D42' })
 
 /**
  * A cat on its way, as one picture as large as the way: it moves by itself, so
@@ -166,7 +168,7 @@ export const walkerOf = (
   const { way } = walk
   const miles = milesOf(way)
   // Room for the cat, and for its words where they are wider.
-  const side = Math.max(40, ...[name, errand].map(text => widthOf(text, LETTERS) / 2 + 2)) * size
+  const side = Math.max(40, ...[name, errand].map(text => Math.min(WIDEST, widthOf(text, LETTERS)) / 2 + 2)) * size
   const x = Math.max(0, Math.min(...way.map(one => one.x)) - side)
   const leaps = walk.leaps.map(leap => {
     const arch = archOf(leap).map(one => ({ ...one, y: comeTo(way, one.at / walk.lasts).y }))

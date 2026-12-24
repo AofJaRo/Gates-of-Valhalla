@@ -66,7 +66,7 @@ const agy = (
       throw new Error('timed out')
     }
 
-    return { value: e.argv[1] === 'models' ? { exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false, stderr: '', stdout: 'gemini-4-neon-low\tGemini Neon (Low)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\n' } : { exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false, stderr: '', ...((readings += 1) && {}), stdout: JSON.stringify({ command: { data: { groups: [{ buckets: [
+    return { value: e.argv[1] === 'models' ? { exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false, stderr: '', stdout: String(kept.modelsTold ?? 'gemini-4-neon-low\tGemini Neon (Low)\nclaude-opus-5-5-low\tClaude Opus 5.5 (Low)\n') } : { exitCode: 0, isStdoutTruncated: false, isStderrTruncated: false, stderr: '', ...((readings += 1) && {}), stdout: JSON.stringify({ command: { data: { groups: [{ buckets: [
       { id: 'gemini-weekly', remaining_fraction: 0.81, reset_time: '2026-12-28T10:00:00Z' },
       { id: 'gemini-5h', remaining_fraction: 0.314, reset_time: '2026-12-21T15:00:00Z' },
     ] }, { buckets: [{ id: '3p-5h', remaining_fraction: 1 }, { id: '3p-weekly', remaining_fraction: 0.97 }] }] } } }) } }
@@ -309,6 +309,20 @@ test('an answer opens from its card and closes again', async ($, on) => {
   }
 })
 
+test('half a sign in the name of a file does not empty the answer', async ($, on) => {
+  agy(on, [
+    stepOf(1, 'ACTIVE', 'write_file', 'a\ud83d.md'),
+    stepOf(1, 'DONE', 'write_file', 'a\ud83d.md'),
+    result({ status: 'SUCCESS', response: 'ok' }),
+  ])
+  await $.tool.call(CALL)
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'read-agy-u1' })
+  expect(await ui.find({ type: 'Button', key: 'back' })).toBeDefined()
+  expect(await ui.find({ type: 'Markdown', text: /a\.md/ })).toBeDefined()
+  await ui.unmount()
+})
+
 test('a picture is brought into the project, and none is no success', async ($, on) => {
   const copied: string[] = []
   const names = ['cat.jpg']
@@ -531,7 +545,7 @@ const startSession = async ($: Engine, on: On) => {
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await clock.settle()
 }
-const UNREAD = { type: 'Text', text: /^อ่านโควต้าไม่ได้$/ } as const
+const UNREAD = { type: 'Text', text: /^อ่านโควตาไม่ได้$/ } as const
 const FIVE_HOURS = { type: 'Text', text: /^31%$/ } as const
 
 test('a reading that fails as the session starts is said, and made up for by itself', async ($, on) => {
@@ -858,6 +872,32 @@ test('a picked model does the work and shows its own limits, until let go', asyn
     await ui.unmount()
   }
 })
+
+// The app takes a list of 64 at the most, "automatic" among them, and no id twice.
+for (const [what, told, shown] of [
+  ['more models than a list may hold', Array.from({ length: 70 }, (_, at) => `m${at}\tM${at}`), 64],
+  ['a model twice', ['m1\tM1', 'm1\tM1 again', 'm2\tM2'], 3],
+] as const) {
+  test(`${what} do not empty the panel`, async ($, on) => {
+    agy(on, [], { modelsTold: `${told.join('\n')}\n` })
+    on('command.register', () => ({ value: { command: 'gates-of-valhalla' } }))
+    on('tool.register', () => ({ value: { tool: CALL.tool } }))
+    on('ui.close', () => ({ value: undefined }))
+    on('ui.open', () => ({ value: { isPlaced: true } }))
+    on('session.start', (_, e) => ({ cwd: e.cwd }))
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    await clock.settle()
+
+    for (const surface of ['desktop', 'terminal'] as const) {
+      const ui = await $.ui.mount({ ...PANE, surface } as never)
+      const list = (await ui.find({ type: 'Select', key: 'model' })) as unknown as
+        | { props: { options: unknown[] } }
+        | undefined
+      expect(list?.props.options).toHaveLength(shown)
+      await ui.unmount()
+    }
+  })
+}
 
 test('a pick is kept for the next session, but not one agy no longer has', async ($, on) => {
   const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })], { antigravityModel: 'gemini-gone' })

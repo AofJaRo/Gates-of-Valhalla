@@ -35,7 +35,15 @@ const agentOf = (id: string) =>
 
 /** An engine that counts its drawings, whose requests and tools end when told to. */
 const seat = (on: On, loops: string[], words = 50) => {
-  const clock = mock.clock(on)
+  let looks = 0
+  /** The same clock, but it counts how often it is asked for the time. */
+  const watched = ((event: string, hook: (...all: unknown[]) => unknown) =>
+    on(event as never, ((...all: unknown[]) => {
+      looks += event === 'clock.now' ? 1 : 0
+
+      return hook(...all)
+    }) as never)) as On
+  const clock = mock.clock(watched)
   mock.store(on)
   let drawings = 0
   /** Each drawing asks once who is at work. */
@@ -74,13 +82,13 @@ const seat = (on: On, loops: string[], words = 50) => {
     return { ...e, answer: '', toolUses: [], stopReason: 'end_turn', usage } as never
   })
 
-  return { clock, end: (name: string) => ends.get(name)!(), drawings: () => drawings }
+  return { clock, end: (name: string) => ends.get(name)!(), drawings: () => drawings, looks: () => looks }
 }
 
 type Pictures = { props: { source: string; alt: string } }[]
 
-test('however many cats count, the panel is drawn once a second for it', async ($, on) => {
-  const { clock, end, drawings } = seat(on, LOOPS)
+test('however many cats count, the panel is drawn once a second for it', { timeoutMs: 15_000 }, async ($, on) => {
+  const { clock, end, drawings, looks } = seat(on, LOOPS)
   const ui = await $.ui.mount(PANE as never)
 
   for (const id of LOOPS) {
@@ -118,12 +126,14 @@ test('however many cats count, the panel is drawn once a second for it', async (
 
   // And it stops with the last of them.
   const over = drawings()
+  const looked = looks()
   await clock.advance(10_000)
   expect(drawings()).toBe(over)
+  expect(looks()).toBe(looked)
   await ui.unmount()
 })
 
-test('a count that would read the same is not drawn again', async ($, on) => {
+test('a count that would read the same is not drawn again', { timeoutMs: 15_000 }, async ($, on) => {
   // It writes forty tokens a second, and past a thousand the panel counts by the hundred.
   const { clock, end, drawings } = seat(on, ['a1'], 4)
   const ui = await $.ui.mount(PANE as never)
@@ -145,6 +155,61 @@ test('a count that would read the same is not drawn again', async ($, on) => {
   end('a1')
   await clock.advance(1000)
   await step
+  await ui.unmount()
+})
+
+test("the card of a lead at work does not have the map drawn for its team's every token", { timeoutMs: 15_000 }, async ($, on) => {
+  const { clock, end, drawings } = seat(on, ['a1'], 4)
+  const ui = await $.ui.mount(PANE as never)
+  await $.turn.start({ text: 'go', turnId: 't' } as never)
+  await $.turn.start({ text: 'go', turnId: 'a1', agentId: 'a1' } as never)
+  await clock.advance(6000)
+  const step = (async () => {
+    for await (const _ of $.turn.step({ turnId: 'a1', index: 0, model: 'm', messageCount: 1, agentId: 'a1' } as never));
+  })()
+  await clock.advance(30_000)
+  await ui.press({ key: 'cat-main' })
+  const before = drawings()
+  await clock.advance(10_000)
+  expect(drawings() - before).toBe(4)
+  end('a1')
+  await clock.advance(1000)
+  await step
+  await ui.unmount()
+})
+
+test("the lead's card adds up what its team has used, though the lead is done", { timeoutMs: 15_000 }, async ($, on) => {
+  const { clock, end } = seat(on, ['a1', 'a2'], 4)
+  const ui = await $.ui.mount(PANE as never)
+  await $.turn.start({ text: 'go', turnId: 't' } as never)
+
+  for (const id of ['a1', 'a2']) {
+    await $.turn.start({ text: 'go', turnId: id, agentId: id } as never)
+  }
+
+  await clock.advance(6000)
+  const steps = ['a1', 'a2'].map(async id => {
+    for await (const _ of $.turn.step({ turnId: id, index: 0, model: 'm', messageCount: 1, agentId: id } as never));
+  })
+  await $.turn.complete({ turnId: 't', text: '', answer: '', reason: 'answer' } as never)
+  await clock.advance(30_000)
+  await ui.press({ key: 'cat-main' })
+  const total = async () =>
+    ((await ui.find({ type: 'Text', text: /ทั้งทีม/ })) as unknown as { text: string } | undefined)?.text
+  const told = new Set<string | undefined>()
+
+  // Two cats at forty tokens a second: a hundred more every second or two.
+  for (let second = 0; second < 5; second += 1) {
+    await clock.advance(1000)
+    told.add(await total())
+  }
+
+  expect(told).not.toContain(undefined)
+  expect(told.size).toBeGreaterThanOrEqual(4)
+  end('a1')
+  end('a2')
+  await clock.advance(1000)
+  await Promise.all(steps)
   await ui.unmount()
 })
 

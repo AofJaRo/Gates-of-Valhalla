@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.20.2 - 2026-12-24
+
+### Fixed
+
+- The panel no longer goes blank when `agy` offers 64 models or more or names one twice, when a cat walks to a tool with a very long name, or when you open an answer with a damaged file name.
+- On Zeus' card, once Zeus is done, the team's total keeps up with every cat instead of falling up to a hundred tokens behind for each.
+- Clearer wording: the token line in English, Japanese and Chinese, the count of steps in Japanese, Chinese and Korean, runs started from a command in Korean, and the Thai spelling of "quota".
+
 ## 1.20.1 - 2026-12-24
 
 ### Fixed

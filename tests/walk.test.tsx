@@ -386,6 +386,18 @@ test('the picture of a walk holds the whole way and picks up where it was', asyn
   }
 })
 
+test('however long the name of a tool, the picture of a walk can be drawn', async () => {
+  const walk = { way: [{ x: 100, y: 200 }, { x: 540, y: 570 }], lasts: 2800, leaps: [] }
+
+  for (const type of [undefined, 'Explore', 'Plan', 'general-purpose', 'Antigravity', 'x']) {
+    for (const letter of ['S', 'W', 'ก', '&', '猫']) {
+      const { source } = walkerOf(type, letter.repeat(300), walk, 1, 0, 720, letter.repeat(300))
+      expect(source.length).toBeLessThanOrEqual(131072)
+      expect(source).toContain('…')
+    }
+  }
+})
+
 test('a cat looks where it goes: turned to the left, and from behind on the way up', async () => {
   const at = (x: number, y: number) => ({ x, y })
   const drawn = (...way: { x: number; y: number }[]) =>

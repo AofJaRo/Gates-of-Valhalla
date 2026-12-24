@@ -207,8 +207,8 @@ const th: Words = {
   week: 'ข้อความ · สัปดาห์',
   painting: 'วาดภาพ',
   usedUp: 'หมด',
-  readingQuota: 'กำลังอ่านโควต้า…',
-  quotaUnread: 'อ่านโควต้าไม่ได้',
+  readingQuota: 'กำลังอ่านโควตา…',
+  quotaUnread: 'อ่านโควตาไม่ได้',
   readAgain: 'ลองใหม่',
 
   lasted: (minutes, seconds) =>
@@ -332,7 +332,7 @@ const en: Words = {
   tokenUnit: 'tokens',
   used: count => `Used ${count} tokens`,
   split: (read, written, reread) =>
-    `New ${read} · Written ${written} · Reread ${reread}`,
+    `Read ${read} · Written ${written} · Reread ${reread}`,
   teamUsed: count => `Claude team total ${count} tokens`,
   resetsAt: (time, day) =>
     day === undefined
@@ -402,7 +402,7 @@ const ja: Words = {
   hideEarlier: '以前の作業を隠す',
 
   steps: count => `${count} 手順`,
-  progress: steps => (steps === 0 ? '開始したところ' : `${steps} 手順完了`),
+  progress: steps => (steps === 0 ? '開始したところ' : `これまで ${steps} 手順`),
   stepsBefore: count => `この前に ${count} 手順`,
   showSteps: '手順を見る',
   hideSteps: '手順を隠す',
@@ -444,7 +444,7 @@ const ja: Words = {
   tokenUnit: 'tokens',
   used: count => `今回 ${count} トークン使用`,
   split: (read, written, reread) =>
-    `新規 ${read} · 出力 ${written} · 再読 ${reread}`,
+    `読込 ${read} · 出力 ${written} · 再読 ${reread}`,
   teamUsed: count => `Claude チーム合計 ${count} トークン`,
   resetsAt: (time, day) =>
     day === undefined
@@ -514,7 +514,7 @@ const zh: Words = {
   hideEarlier: '隐藏之前的任务',
 
   steps: count => `${count} 步`,
-  progress: steps => (steps === 0 ? '刚刚开始' : `已完成 ${steps} 步`),
+  progress: steps => (steps === 0 ? '刚刚开始' : `已进行 ${steps} 步`),
   stepsBefore: count => `此前还有 ${count} 步`,
   showSteps: '查看步骤',
   hideSteps: '隐藏步骤',
@@ -556,7 +556,7 @@ const zh: Words = {
   tokenUnit: 'tokens',
   used: count => `本轮用了 ${count} tokens`,
   split: (read, written, reread) =>
-    `新读 ${read} · 输出 ${written} · 重读 ${reread}`,
+    `读取 ${read} · 输出 ${written} · 重读 ${reread}`,
   teamUsed: count => `Claude 团队合计 ${count} tokens`,
   resetsAt: (time, day) =>
     day === undefined
@@ -626,7 +626,7 @@ const ko: Words = {
   hideEarlier: '이전 작업 숨기기',
 
   steps: count => `${count}단계`,
-  progress: steps => (steps === 0 ? '방금 시작' : `${steps}단계 진행`),
+  progress: steps => (steps === 0 ? '방금 시작' : `지금까지 ${steps}단계`),
   stepsBefore: count => `이전 ${count}단계`,
   showSteps: '단계 보기',
   hideSteps: '단계 숨기기',
@@ -639,7 +639,7 @@ const ko: Words = {
   pictures: '만든 이미지',
   files: '변경한 파일',
   noAnswer: '답변을 내기 전에 중단되었습니다',
-  byCommand: '명령에서 실행',
+  byCommand: '명령으로 실행',
 
   turnOn: 'Antigravity 켜기',
   turnOff: 'Antigravity 끄기',
