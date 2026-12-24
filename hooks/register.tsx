@@ -40,6 +40,7 @@ import {
   spentOf,
   startTool,
   startTurn,
+  totalOf,
 } from './office'
 import { readable } from './readable'
 import { activityOf, answerOf, folderOf, isBegunHere, runOf } from './run'
@@ -721,7 +722,7 @@ const desk = {
   /** The cats as last drawn: a drawing may not write what it reads. */
   ground: undefined as Ground | undefined,
   /** What that drawing was made from. */
-  drawn: { all: {} as Activities, hasCard: false },
+  drawn: { all: {} as Activities, hasCard: (_loop: string) => false },
   /** Changes that wait for the next write, which takes them along in their order. */
   held: [] as Change[],
   isReleasing: false,
@@ -775,11 +776,10 @@ const noteGuesses = async ($: EngineInterface): Promise<void> => {
   // Not by `read`: under a request that runs on it may tell what was before a press.
   const { all, hasCard } = desk.drawn
   // A card counts to the last token, the map by the hundred once past a thousand.
-  const write = hasCard ? String : short
-  const shown = ({ read, written }: Spent) => write(read + written)
+  const shown = (loop: string, spent: Spent) => (hasCard(loop) ? String : short)(totalOf(spent))
   // What would read the same as before waits: it would be a drawing of nothing new.
   const soFar = [...desk.guesses].filter(
-    ([loop, spent]) => shown(spent) !== shown(all[loop]?.spent ?? NOTHING),
+    ([loop, spent]) => shown(loop, spent) !== shown(loop, all[loop]?.spent ?? NOTHING),
   )
   soFar.forEach(([loop]) => desk.guesses.delete(loop))
 
@@ -1355,7 +1355,11 @@ export const register: Register = on => {
       // Only to be drawn again when a cat arrives.
       read($, arrivals),
     ])
-    desk.drawn = { all: told, hasCard: viewed === 'cards' || inView !== '' }
+    desk.drawn = {
+      all: told,
+      // Only the desktop app has the map, with the card of the one that was pressed.
+      hasCard: loop => e.surface !== 'desktop' || viewed === 'cards' || loop === inView,
+    }
     const words = WORDS[spoken]
     const opened = present.find(one => one.id === shown)
 

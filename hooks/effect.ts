@@ -8,8 +8,18 @@ const SIDE = 96
 
 // What is bright is solid and what is dark is clear: the strips are light on
 // black, a quarter of what they would be with an alpha channel.
-const LIGHT =
-  `<filter id="light" filterUnits="userSpaceOnUse" x="0" y="0" width="${SIDE}" height="${SIDE}" color-interpolation-filters="sRGB"><feColorMatrix values="1.100 0 0 0 .13 0 1.100 0 0 .13 0 0 1.100 0 .13 .75 .6 .55 0 -.06"/></filter>`
+const GLOW = '1.1 0 0 0 .13 0 1.1 0 0 .13 0 0 1.1 0 .13 .75 .6 .55 0 -.06'
+/**
+ * Petals and rain are things in the light, not lights: a half clear edge has to
+ * be pale and not grey. Only how far a colour falls short of the strongest counts.
+ */
+const PALE: Partial<Record<Effect, string>> = {
+  petals: '0 0 0 0 1 -1.8 1.8 0 0 1 -1.8 0 1.8 0 1 .7 .45 .4 0 -.2',
+  rain: '1 0 -1 0 1 0 1 -1 0 1 0 0 0 0 1 .4 .5 .8 0 -.2',
+}
+
+const lightOf = (effect: Effect): string =>
+  `<filter id="light" filterUnits="userSpaceOnUse" x="0" y="0" width="${SIDE}" height="${SIDE}" color-interpolation-filters="sRGB"><feColorMatrix values="${PALE[effect] ?? GLOW}"/></filter>`
 
 /**
  * An effect as a part of a drawing, about a point and so wide. It goes on by
@@ -24,7 +34,7 @@ export const effectIn = (
   const run = `fx ${lasts}ms steps(${pictures}) ${times ?? 'infinite'}`
   const lit = times === undefined ? '' : `,lit ${lasts * times}ms step-end`
 
-  return `<style>.fx{${times === undefined ? '' : 'opacity:0;'}animation:${run}${lit}}@keyframes fx{to{transform:translateX(-${SIDE * pictures}px)}}@keyframes lit{0%,to{opacity:1}}@media (prefers-reduced-motion:reduce){.fx{animation:none!important}}</style>${LIGHT}<svg x="${x - wide / 2}" y="${y - wide / 2}" width="${wide}" height="${wide}" viewBox="0 0 ${SIDE} ${SIDE}"><g filter="url(#light)"><image class="fx" width="${SIDE * pictures}" height="${SIDE}" href="data:image/webp;base64,${strip}"/></g></svg>`
+  return `<style>.fx{${times === undefined ? '' : 'opacity:0;'}animation:${run}${lit}}@keyframes fx{to{transform:translateX(-${SIDE * pictures}px)}}@keyframes lit{0%,to{opacity:1}}@media (prefers-reduced-motion:reduce){.fx{animation:none!important}}</style>${lightOf(effect)}<svg x="${x - wide / 2}" y="${y - wide / 2}" width="${wide}" height="${wide}" viewBox="0 0 ${SIDE} ${SIDE}"><g filter="url(#light)"><image class="fx" width="${SIDE * pictures}" height="${SIDE}" href="data:image/webp;base64,${strip}"/></g></svg>`
 }
 
 /** An effect as a drawing of its own, or the part of it between these shares of its side. */

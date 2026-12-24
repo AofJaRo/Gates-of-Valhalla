@@ -24,6 +24,22 @@ test('every effect is a strip of whole pictures, and small', async () => {
   }
 })
 
+test('petals and rain have no grey edge: what is half clear is pale', () => {
+  for (const name of ['petals', 'rain'] as const) {
+    const rows = /feColorMatrix values="([^"]+)"/.exec(effectOf(name))![1]!.split(' ').map(Number)
+    /** What the filter makes of a colour, or of a grey. */
+    const of = (red: number, green = red, blue = red) =>
+      [0, 5, 10, 15].map(at => rows[at]! * red + rows[at + 1]! * green + rows[at + 2]! * blue + rows[at + 3]! + rows[at + 4]!)
+    const [red, green, blue, solid] = of(0.4)
+    expect(Math.min(red!, green!, blue!), name).toBeGreaterThan(0.95)
+    expect(solid!, name).toBeLessThan(0.6)
+    expect(of(0)[3], name).toBeLessThanOrEqual(0)
+    // Pink stays pink, and blue blue.
+    const [r, g, b] = name === 'petals' ? of(1, 0.7, 0.8) : of(0.6, 0.8, 1)
+    expect(name === 'petals' ? r! - g! : b! - r!, name).toBeGreaterThan(0.25)
+  }
+})
+
 test('an effect goes by steps, for good or so many times, and rests for who wants no motion', async () => {
   for (const name of NAMES) {
     const { pictures, lasts } = EFFECTS[name]

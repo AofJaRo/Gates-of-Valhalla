@@ -148,6 +148,66 @@ test('a count that would read the same is not drawn again', async ($, on) => {
   await ui.unmount()
 })
 
+// The desktop app has the map, until the person turns to the cards.
+for (const surface of ['terminal', 'vscode', 'mobile', 'desktop'] as const) {
+  test(`on ${surface} the cards count to the last token`, async ($, on) => {
+    const { clock, end, drawings } = seat(on, ['a1'], 4)
+    const ui = await $.ui.mount({ ...PANE, surface } as never)
+
+    if (surface === 'desktop') {
+      await ui.press({ key: 'view' })
+    }
+
+    await $.turn.start({ text: 'go', turnId: 'a1', agentId: 'a1' } as never)
+    await clock.advance(6000)
+    const step = (async () => {
+      for await (const _ of $.turn.step({ turnId: 'a1', index: 0, model: 'm', messageCount: 1, agentId: 'a1' } as never));
+    })()
+    await clock.advance(30_000)
+    const before = drawings()
+    await clock.advance(5000)
+    expect(drawings() - before).toBe(5)
+    end('a1')
+    await clock.advance(1000)
+    await step
+    await ui.unmount()
+  })
+}
+
+test('the card of one that is done does not have the map drawn each second', async ($, on) => {
+  const { clock, end, drawings } = seat(on, ['a1', 'a2'], 4)
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  const ui = await $.ui.mount(PANE as never)
+
+  for (const id of ['a1', 'a2']) {
+    await $.turn.start({ text: 'go', turnId: id, agentId: id } as never)
+  }
+
+  await clock.advance(6000)
+  await $.turn.complete({ text: '', answer: '', turnId: 'a1', agentId: 'a1', reason: 'answer' } as never)
+  await clock.advance(6000)
+  await ui.press({ key: 'cat-a1' })
+  const step = (async () => {
+    for await (const _ of $.turn.step({ turnId: 'a2', index: 0, model: 'm', messageCount: 1, agentId: 'a2' } as never));
+  })()
+  await clock.advance(30_000)
+  const open = drawings()
+  await clock.advance(10_000)
+  // Four hundred tokens: one drawing for each hundred, or one more for where they begin.
+  expect(drawings() - open).toBeLessThanOrEqual(5)
+
+  // Nor once it is put away, with the person's next message.
+  await $.prompt.submit({ text: 'next', origin: { kind: 'composer' }, wait: false } as never)
+  await clock.advance(1000)
+  const away = drawings()
+  await clock.advance(10_000)
+  expect(drawings() - away).toBeLessThanOrEqual(5)
+  end('a2')
+  await clock.advance(1000)
+  await step
+  await ui.unmount()
+})
+
 test('what ends while a cat walks is drawn when it is there, and nothing is lost', async ($, on) => {
   const { clock, end, drawings } = seat(on, ['a1'])
   const ui = await $.ui.mount(PANE as never)

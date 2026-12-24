@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.20.1 - 2026-12-24
+
+### Fixed
+
+- Petals and rain no longer have a grey edge, which showed most against the sky, and the petals are pinker.
+- Where the panel shows cards instead of the map, as in a terminal, the running token count moves each second again instead of a hundred tokens at a time.
+- The map is no longer redrawn each second after you open the card of a finished cat and then send new work.
+- The README says what the coin counts, what reduced motion leaves out and where the cat names are.
+
 ## 1.20.0 - 2026-12-24
 
 ### Added
