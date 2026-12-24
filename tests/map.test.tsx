@@ -363,6 +363,16 @@ test('cats share a seat only when there are more of them than seats', async () =
   expect(gather(['b1', 'b2', 'a1', 'a2', 'a3'], forge, kindOf)).toEqual([['b1'], ['b2'], ['a1', 'a2', 'a3']])
   expect(gather(['a1', 'b1', 'c1', 'd1'], forge, kindOf)).toHaveLength(4)
   expect(gather([], forge, kindOf)).toEqual([])
+  // Of many cats each is asked for its kind once or a few times, not once for each other.
+  let asked = 0
+  const many = Array.from({ length: 300 }, (_, at) => `${'abc'[at % 3]}${at}`)
+  const herds = gather(many, forge, cat => {
+    asked += 1
+
+    return kindOf(cat)
+  })
+  expect(herds.flat()).toHaveLength(300)
+  expect(asked).toBeLessThan(300 * 20)
 })
 
 test('on the map a cat goes by its god, and the name Claude gave it stands on its card', async ($, on) => {

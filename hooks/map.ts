@@ -150,8 +150,8 @@ export const gather = <T>(cats: T[], { perRow, rows }: Spot, kindOf: (cat: T) =>
   const herds = cats.map(cat => [cat])
 
   while (herds.length > perRow * rows) {
-    const alike = herds
-      .map(([first]) => herds.filter(([one]) => kindOf(one!) === kindOf(first!)))
+    const alike = [...new Set(herds.map(([one]) => kindOf(one!)))]
+      .map(kind => herds.filter(([one]) => kindOf(one!) === kind))
       .reduce((most, some) => (some.length > most.length ? some : most))
 
     if (alike.length < 2) {

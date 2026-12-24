@@ -6,7 +6,9 @@ import { sceneOf } from '../hooks/cast'
 import { ANTIGRAVITY, catOf } from '../hooks/cats'
 import { gearOf } from '../hooks/gear'
 import { earsOf, trailOf } from '../hooks/trim'
-import type { Pose } from '../hooks/office'
+import { endTurn, forget, REMEMBERED, startTurn, type Pose } from '../hooks/office'
+import { WORDS } from '../hooks/words'
+import type { Activities } from '../types'
 
 const PANE = {
   plugin: 'gates-of-valhalla',
@@ -374,4 +376,68 @@ test('with nothing to look at, the heading does not ask for it', async ($, on) =
   expect(await ui.find({ type: 'Text', text: /ต้องดู/ })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /^กำลังทำงาน 1/ })).toBeDefined()
   await ui.unmount()
+})
+
+test('what agents did long ago is let go, but nothing of those at work or kept', async () => {
+  const loops = Array.from({ length: REMEMBERED + 10 }, (_, at) => `a${at}`)
+  const ended = loops.reduce<Activities>(
+    (all, loop, at) => endTurn(startTurn(all, loop, at), loop, { isAnswered: true, now: at + 1 }),
+    endTurn(startTurn({}, 'main', 0), 'main', { isAnswered: true, now: 0 }),
+  )
+  const all = startTurn(ended, 'busy', 0)
+  const left = Object.keys(forget(all, loop => loop === 'a3'))
+  expect(left.toSorted()).toEqual(['main', 'busy', 'a3', ...loops.slice(10)].toSorted())
+
+  const few = Object.fromEntries(Object.entries(all).slice(0, REMEMBERED))
+  expect(forget(few, () => false)).toBe(few)
+})
+
+test('the cards of a message keep all there is to tell, and of earlier ones what their status does not', async ($, on) => {
+  const told: AgentInfo[] = []
+  const clock = seat(on, told)
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  const say = () => $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false } as never)
+  await say()
+  await clock.advance(1000)
+
+  // Three that last seven, eight and nine seconds, then many more.
+  for (let at = 0; at < REMEMBERED + 5; at += 1) {
+    const id = `a${at}`
+    await $.turn.start({ text: 'go', turnId: id, agentId: id } as never)
+    await clock.advance(at < 3 ? (7 + at) * 1000 : 1000)
+    await $.turn.complete({ turnId: id, agentId: id, text: '', answer: '', reason: at === 1 ? 'aborted' : 'answer' } as never)
+  }
+
+  told.push(
+    { ...SCOUT, id: 'a0', status: 'completed', startTime: 1000 },
+    { ...SCOUT, id: 'a1', status: 'completed', startTime: 1000 },
+    { ...SCOUT, id: 'a2', status: 'idle', startTime: 1000 },
+  )
+  const lasting = async () => {
+    const ui = await mountCards($, { ...PANE, surface: 'terminal' })
+
+    if (await ui.find({ type: 'Button', key: 'earlier' })) {
+      await ui.press({ key: 'earlier' })
+    }
+
+    const seen = await Promise.all(
+      [7, 8, 9].map(async seconds => {
+        const all = (await ui.findAll({ type: 'Text' })) as unknown as { text: string }[]
+
+        return all.some(({ text }) => text === WORDS.th.lasted(0, seconds))
+      }),
+    )
+    await ui.unmount()
+
+    return seen
+  }
+
+  // Claude goes on by itself, as when an agent reports.
+  await $.turn.start({ text: 'go', turnId: 't1' } as never)
+  expect(await lasting()).toEqual([true, true, true])
+
+  await clock.advance(1000)
+  await say()
+  await $.turn.start({ text: 'go', turnId: 't2' } as never)
+  expect(await lasting()).toEqual([false, true, true])
 })

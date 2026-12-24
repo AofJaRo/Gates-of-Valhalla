@@ -37,6 +37,8 @@ let readings = 0
 let drawings = 0
 /** While set, agy is killed before it has told a thing, as on a busy computer. */
 let isSilent = false
+/** Asked before each answer of the clock, so that a test can hold a job at any of them. */
+let beforeTime: () => Promise<void> | undefined = () => undefined
 
 /** Stands for agy: writes each piece, waiting where one is a promise. */
 const agy = (
@@ -46,7 +48,14 @@ const agy = (
   store: typeof mock.store = mock.store,
 ) => {
   const started: { argv: readonly string[]; input?: string }[] = []
-  clock = mock.clock(on, { now: Number(kept.now ?? 0) })
+  beforeTime = () => undefined
+  const held = ((event: string, hook: (...all: unknown[]) => unknown) =>
+    on(event as never, (async (...all: unknown[]) => {
+      await (event === 'clock.now' ? beforeTime() : undefined)
+
+      return hook(...all)
+    }) as never)) as On
+  clock = mock.clock(held, { now: Number(kept.now ?? 0) })
   store(on, kept)
   drawings = 0
   on('agent.list', () => {
@@ -365,20 +374,27 @@ test('a picture is brought into the project, and none is no success', async ($, 
 })
 
 /** The project's folders as the disk tells of them: a name with nothing in it is a file. */
-type Tree = { [name: string]: Tree | null }
+type Tree = { [name: string]: Tree | null | 'link' }
 
 const plant = (on: On, tree: Tree, closed?: string) =>
   on('fs.list', (_, e) => {
     const inside = (e.path ?? '').replaceAll('\\', '/').split('/work/app')[1] ?? ''
-    const here = inside.split('/').filter(Boolean).reduce<Tree | null | undefined>((at, name) => at?.[name], tree)
+    const here = inside.split('/').filter(Boolean).reduce<Tree | null | undefined | 'link'>(
+      (at, name) => (at === 'link' ? undefined : at?.[name]),
+      tree,
+    )
 
-    if (!here || inside === closed) {
+    if (!here || here === 'link' || inside === closed) {
       throw new Error('ENOENT')
     }
 
     return {
       value: Object.entries(here).map(([name, one]) => ({
-        name, kind: one ? ('dir' as const) : ('file' as const), size: 0, mtimeMs: 0, isLink: false,
+        name,
+        kind: one === 'link' ? ('other' as const) : one ? ('dir' as const) : ('file' as const),
+        size: 0,
+        mtimeMs: 0,
+        isLink: one === 'link',
       })),
     }
   })
@@ -441,6 +457,103 @@ test('settings further down the project are sealed one by one, and a new one is 
     'write_file(packages/a/.claude)',
   ])
   expect(ran.result).toMatch(/WARNING[^\]]*packages\\b\\Claude\.md/)
+})
+
+test('an edit may not go through a link, which may lead out of the project', async ($, on) => {
+  const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })])
+  plant(on, { docs: 'link', src: { shared: 'link', 'a.ts': null }, node_modules: { x: 'link' } })
+  await $.tool.call(EDIT)
+  const argv = started[0]?.argv ?? []
+  const { permissions } = JSON.parse(argv[argv.indexOf('--settings') + 1] ?? '{}')
+  expect(permissions.deny).toContain('write_file(docs)')
+  expect(permissions.deny).toContain('write_file(src/shared)')
+  expect(permissions.deny.join()).not.toMatch(/node_modules/)
+})
+
+test('a picture is not copied through a link', async ($, on) => {
+  agy(on, [
+    `${JSON.stringify({ event: 'init', conversation_id: 'c-1' })}\n`,
+    result({ status: 'SUCCESS', response: 'ok', conversation_id: 'c-1' }),
+  ])
+  const copied: string[] = []
+  on('fs.list', () => ({
+    value: [{ name: 'cat.jpg', kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false }],
+  }))
+  on('fs.stat', () => ({ value: { kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: true, version: '1' } }) as never)
+  on('fs.copy', (_, e) => {
+    copied.push(e.to)
+
+    return { value: undefined }
+  })
+  const ran = await $.tool.call({ ...CALL, tool: 'mcp__gates-of-valhalla__antigravity_image' })
+  expect(ran.text).toMatch(/antigravity-images is a link/)
+  expect(copied).toEqual([])
+})
+
+test('switched off while the project is looked through, an edit does not begin', async ($, on) => {
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  on('fs.list', async () => {
+    await held
+
+    return { value: [] }
+  })
+  const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })])
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  const call = $.tool.call(EDIT)
+  await clock.settle()
+  await ui.press({ key: 'switch' })
+  release()
+  const ran = await call
+  expect(ran.text).toMatch(/switched Antigravity off/)
+  expect(started).toHaveLength(0)
+
+  // Switched on again, the next one does.
+  await ui.press({ key: 'switch' })
+  await $.tool.call({ ...EDIT, tool_use_id: 'u2' })
+  expect(started).toHaveLength(1)
+  await ui.unmount()
+})
+
+test('wherever a job is held when it is switched off, agy does not begin after', async ($, on) => {
+  const started = agy(on, [result({ status: 'SUCCESS', response: 'ok' })])
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  let early = 0
+
+  // Held at its first look at the clock, then at its second, and so on till agy has begun.
+  for (let at = 1; at <= 12; at += 1) {
+    const before = started.length
+    let looks = 0
+    let release = () => {}
+    const gate = new Promise<void>(resolve => (release = resolve))
+    let arrive = () => {}
+    const arrived = new Promise<void>(resolve => (arrive = resolve))
+    beforeTime = () => {
+      looks += 1
+
+      if (looks !== at) {
+        return undefined
+      }
+
+      arrive()
+
+      return gate
+    }
+    const call = $.tool.call({ ...CALL, tool_use_id: `w${at}` })
+    await Promise.race([arrived, call])
+    // Only the job is held, not the press.
+    beforeTime = () => undefined
+    const isEarly = started.length === before
+    await ui.press({ key: 'switch' })
+    release()
+    await call
+    early += isEarly ? 1 : 0
+    expect(started.length - before).toBe(isEarly ? 0 : 1)
+    await ui.press({ key: 'switch' })
+  }
+
+  expect(early).toBeGreaterThan(1)
+  await ui.unmount()
 })
 
 test('a project with more folders than can be looked through gets no edits', async ($, on) => {

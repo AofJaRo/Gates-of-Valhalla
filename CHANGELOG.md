@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.20.3 - 2026-12-24
+
+### Fixed
+
+- Switching Antigravity off while an edit is being prepared now keeps it from starting.
+- Antigravity may no longer edit files through links, which can lead out of the project, and pictures are not copied through one.
+- The panel stays quick in long sessions with many agents.
+
+### Changed
+
+- The README says more about what goes to Google, warns that files with secrets are not held back, and starts with the desktop app.
+
 ## 1.20.2 - 2026-12-24
 
 ### Fixed

@@ -24,11 +24,13 @@ import { noteOn } from './names'
 import {
   MAIN,
   NOTHING,
+  REMEMBERED,
   addSkill,
   detailOf,
   endGuests,
   endTool,
   endTurn,
+  forget,
   guessOf,
   isFinished,
   needsLook,
@@ -633,6 +635,14 @@ const bringPictures = async (
   const from = `${await agyHome($)}/brain/${conversation}`
   const to = `${await $.session.cwd()}/${PICTURES}`.replaceAll('\\', '/')
   const names = await picturesOf($, conversation)
+  const isLink = await $.fs.stat(to).then(
+    found => found.isLink,
+    () => false,
+  )
+
+  if (isLink) {
+    throw new Error(`${PICTURES} is a link, which may lead out of the project, so the picture stays in ${from}.`)
+  }
 
   for (const name of names) {
     await $.fs.copy(`${from}/${name}`, `${to}/${name}`)
@@ -690,12 +700,15 @@ const sealedBelow = async ($: EngineInterface): Promise<string[] | undefined> =>
       ),
     )
     const all = found.flat()
-    sealed.push(...all.filter(({ name }) => isSealed(name)).map(({ path }) => path))
+    // A link may lead out of the project, or to its settings.
+    sealed.push(
+      ...all.filter(({ name, isLink }) => isLink || isSealed(name)).map(({ path }) => path),
+    )
     ahead.push(
       ...all
         .filter(
-          ({ kind, name }) =>
-            kind === 'dir' && !isSealed(name) && !NOT_LOOKED_IN.has(name),
+          ({ kind, name, isLink }) =>
+            kind === 'dir' && !isLink && !isSealed(name) && !NOT_LOOKED_IN.has(name),
         )
         .map(({ path }) => `${path}/`),
     )
@@ -796,9 +809,33 @@ const noteGuesses = async ($: EngineInterface): Promise<void> => {
   await noteNow($, all => soFar.reduce((rest, [loop, spent]) => spend(rest, loop, spent), all))
 }
 
+/** Has the panel forget what agents did for earlier messages, but for the latest of them. */
+const forgetOld = async ($: EngineInterface): Promise<void> => {
+  const all = await read($, activities)
+
+  if (Object.keys(all).length <= REMEMBERED) {
+    return
+  }
+
+  const since = await read($, askedAt)
+  const seated = await read($, guests)
+  const agents = await $.agent.list()
+  const kept = new Set([
+    ...seated.map(({ id }) => id),
+    ...agents.filter(({ status }) => !isFinished(poseOf(undefined, status))).map(({ id }) => id),
+  ])
+  // Without what it did, a cat stands as its status tells. So one whose status does not
+  // say how it ended stays, and so do all of this message, for their steps and tokens.
+  desk.held.push(now =>
+    forget(now, (loop, { isAnswered, endedAt }) => !isAnswered || endedAt >= since || kept.has(loop)),
+  )
+}
+
 export const register: Register = on => {
   /** Ends each Antigravity job under way. */
   const stops = new Set<() => void>()
+  /** How often Antigravity was switched off: a job that is only being prepared has no stop yet. */
+  let switchOffs = 0
   const lookout: Lookout = {
     isLooking: false,
     commands: 0,
@@ -905,6 +942,11 @@ export const register: Register = on => {
     const now = await $.clock.now()
     const loop = e.agentId ?? MAIN
     const skills = loop === MAIN ? [...called] : []
+
+    if (loop === MAIN) {
+      await forgetOld($)
+    }
+
     await noteNow($, all => startTurn(all, loop, now, skills))
 
     if (loop === MAIN) {
@@ -1109,10 +1151,13 @@ export const register: Register = on => {
     const picked = job.work === 'image' ? '' : await read($, pick)
     const model = picked || named
 
+    const isOff = {
+      deny: 'The person has switched Antigravity off in the side panel. Do the task yourself or tell them it is off; do not start agy any other way.',
+    }
+    const offsBefore = switchOffs
+
     if (!(await read($, isAntigravityOn))) {
-      return {
-        deny: 'The person has switched Antigravity off in the side panel. Do the task yourself or tell them it is off; do not start agy any other way.',
-      }
+      return isOff
     }
 
     const objection = job.work === 'edit' ? await objectionTo($) : undefined
@@ -1128,6 +1173,11 @@ export const register: Register = on => {
       return {
         deny: 'This project could not be looked through for settings files, or holds more folders or settings than can be sealed against Antigravity one by one. Ask the person to open the part of it that the work is in.',
       }
+    }
+
+    // Not by `read`, which may tell here what was before the press.
+    if (switchOffs !== offsBefore) {
+      return isOff
     }
 
     const guest: Guest = {
@@ -1211,14 +1261,18 @@ export const register: Register = on => {
       }
     }
 
-    const child = $.process.spawn({
-      argv: commandFor(job, model, sealed),
-      input: inputFor(job.promptFor(prompt)),
-    })
+    // Switched off while the cat was seated: agy is not even begun.
+    const child =
+      switchOffs === offsBefore
+        ? $.process.spawn({
+            argv: commandFor(job, model, sealed),
+            input: inputFor(job.promptFor(prompt)),
+          })
+        : undefined
 
     try {
       while (true) {
-        const piece = await Promise.race([child.next(), stopped])
+        const piece = child ? await Promise.race([child.next(), stopped]) : 'stopped'
 
         if (piece === 'stopped') {
           errors = 'the person switched it off while it worked'
@@ -1251,7 +1305,7 @@ export const register: Register = on => {
       stops.delete(stop)
       name()
       // Leaving the stream is what kills agy, and it may be silent for long.
-      void child.return({ code: null, signal: null }).catch(() => {})
+      void child?.return({ code: null, signal: null }).catch(() => {})
     }
 
     // Cut short, it may have written a file and never told of it.
@@ -1418,6 +1472,7 @@ export const register: Register = on => {
         asked.hasModels = false
         void askAgy($)
       } else {
+        switchOffs += 1
         stops.forEach(stop => stop())
       }
 

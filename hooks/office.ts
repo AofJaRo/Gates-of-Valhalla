@@ -333,3 +333,26 @@ export const isFinished = (pose: Pose): boolean =>
 /** It waits for the person's answer, or its work did not come off. */
 export const needsLook = (pose: Pose): boolean =>
   pose === 'asking' || pose === 'failed'
+
+/** So many of the loops that ended last keep what they did. */
+export const REMEMBERED = 40
+
+/**
+ * Lets go of what older loops did: each write copies all there is, so a long
+ * session would grow slower with every agent. One that `isKept` stays.
+ */
+export const forget = (
+  all: Activities,
+  isKept: (loop: string, ended: Extract<Activity, { phase: 'done' }>) => boolean,
+): Activities => {
+  const old = Object.entries(all)
+    .flatMap(([loop, one]) => (one.phase === 'done' && loop !== MAIN ? [{ loop, one }] : []))
+    .toSorted((a, b) => b.one.endedAt - a.one.endedAt)
+    .slice(REMEMBERED)
+    .filter(({ loop, one }) => !isKept(loop, one))
+  const gone = new Set(old.map(({ loop }) => loop))
+
+  return gone.size === 0
+    ? all
+    : Object.fromEntries(Object.entries(all).filter(([loop]) => !gone.has(loop)))
+}

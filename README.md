@@ -4,7 +4,7 @@
 
 A plugin for [Claude Code](https://claude.com/claude-code) that adds a side panel where cat gods stand for the agents at work. Claude and each kind of subagent have a cat, and so does Google Antigravity if you use it. The cats walk between floating islands as their work changes, so you can see at a glance who is doing what.
 
-**You need** Claude Code 2.1.354 or newer. The map shows in the Claude desktop app; in a terminal you get cards instead. It is built and tested on Windows 11; macOS and Linux have not been tested. Google Antigravity is optional.
+**You need** Claude Code 2.1.354 or newer. The map shows in the Claude desktop app; in a terminal you get a card for each cat instead. It is built and tested on Windows 11; macOS and Linux have not been tested. Google Antigravity is optional.
 
 ![The map in English: five cats at work on their islands, one asleep in the meadow](docs/map.jpg)
 
@@ -12,15 +12,9 @@ A plugin for [Claude Code](https://claude.com/claude-code) that adds a side pane
 
 ## Install
 
-Older versions of Claude Code may not load the plugin, or may not know the `--marketplace` option below: check yours with `claude --version`.
+Install it in **one** of these three ways. Each names this repository as the marketplace to install from. What you install in a terminal works in the desktop app too.
 
-Install it in **one** of these three ways. What you install in a terminal works in the desktop app too. The marketplace they name is this repository.
-
-1. At the prompt of a Claude Code terminal session:
-
-```
-/plugin install gates-of-valhalla --marketplace AofJaRo/Gates-of-Valhalla
-```
+1. In the desktop app, click **+** next to the prompt box, then **Plugins**, then **Add marketplace** with `AofJaRo/Gates-of-Valhalla`, then **Add plugin** for Gates of Valhalla.
 
 2. From a shell:
 
@@ -28,9 +22,15 @@ Install it in **one** of these three ways. What you install in a terminal works 
 claude plugin install gates-of-valhalla --marketplace AofJaRo/Gates-of-Valhalla
 ```
 
-3. In the desktop app, click **+** next to the prompt box, then **Plugins**, then **Add marketplace** with `AofJaRo/Gates-of-Valhalla`, then **Add plugin** for Gates of Valhalla.
+3. At the prompt of a Claude Code terminal session:
 
-Then start a new session: the panel opens by itself. To open it again after closing it, type:
+```
+/plugin install gates-of-valhalla --marketplace AofJaRo/Gates-of-Valhalla
+```
+
+If a terminal does not know `--marketplace`, or the plugin does not load, your Claude Code may be too old: check it with `claude --version`.
+
+Then start a new session: the panel opens by itself. To open it again after closing it, type this where you type to Claude:
 
 ```
 /gates-of-valhalla
@@ -51,9 +51,9 @@ The panel starts in Thai. Pick another language from the menu at the bottom of t
 
 Each god has a weapon: Zeus a thunderbolt, Hermes a caduceus, Minerva a spear and shield, Thor his hammer Mjolnir, Apollo a bow and Vulcan a forging hammer. A cat holds it while it thinks or celebrates, sleeps beside it, and carries it on its back when it walks. At work its paws are full.
 
-While a cat works, light of its own kind plays behind it and the island it is on lights up. When it comes home its weapon flares and petals fall, or a little rain if its work failed. The trees on the meadow shed petals while any cat is at work. If your system asks for reduced motion, the lights stand still, and those that play only for a moment, such as the petals at a homecoming, are left out.
+While a cat works, light of its own kind plays behind it and the island it is on lights up. When it is back on the meadow its weapon flares and petals fall, or a little rain if its work failed. The trees there shed petals while any cat is at work. If your system asks for reduced motion, the lights stand still and the short ones are left out.
 
-You can use these names in the chat. When you write "Have Hermes look for it", the plugin adds a short note to your message that tells Claude which agent you mean.
+You can use these names in the chat. When you write "Have Hermes look for it", the plugin adds a short note to your message that tells Claude which agent you mean. Any message with one of the names gets it; the note tells Claude to pass over it where you mean something else.
 
 ## What the panel shows
 
@@ -91,7 +91,7 @@ The map lies in two rows of islands and fits a panel without scrolling. On a pan
 
 ## Team mode
 
-Off by default. Its paw switch is in the panel, above the map or the cards, and stays as you leave it in later sessions. While it is on, every message you type, except a slash command, carries a note asking Claude to share suitable work among its subagents. Small jobs stay with Zeus. Each subagent starts without your conversation and has to read for itself, so this uses more of your quota.
+Off by default. Its paw switch is in the panel, above the map or the cards, and stays as you leave it in later sessions. While it is on, every message you type, except a slash command, carries a note asking Claude to share suitable work among its subagents. Small jobs stay with Zeus. The note counts as your request for subagents, even if your own instructions tell Claude to start none unless you ask. Each subagent starts without your conversation and has to read for itself, so this uses more of your quota.
 
 ## Google Antigravity (optional)
 
@@ -110,6 +110,7 @@ None of the three may run commands or call MCP servers.
 `antigravity_edit` has limits you should know of:
 
 - For safety it may not change the settings files listed above. The plugin looks for them before each job. It does not look inside `node_modules`, `.venv` or `__pycache__`, and cannot block a settings file that is new in a subfolder. If Antigravity writes one of those, Claude gets a warning afterwards.
+- It may not write through links (symbolic links, or junctions on Windows), as they may lead out of the project.
 - It refuses to run in your home folder or above it, inside a settings folder such as `.claude`, and in projects with more than 5,000 folders.
 
 Below the switch are the remaining Gemini limits and the time each one resets. If you pick a model that is not Gemini, they are the limits of those models instead. They cover text models only. Pictures have a limit of their own that `agy` does not report, so the panel learns of it only when a picture is refused.
@@ -118,15 +119,16 @@ The figures can be ten minutes old, or older in a chat where nothing happens, an
 
 The model menu chooses the model for questions and edits. On **Automatic (by task)**, each kind of work uses its own default. A model picked there is used even when you name another in the chat.
 
-Runs of `agy` started from a command or a script get a cat too. On Windows the panel knows when such a run ends by its locked file. On macOS and Linux it counts a run as over once it has been silent for 20 seconds after its answer, or for 10 minutes if it is still at a step or has said nothing.
+Runs of `agy` started from a command or a script get a cat too. On Windows the panel knows when such a run ends. On macOS and Linux it counts a run as over once it has been silent for 20 seconds after its answer, or for 10 minutes if it is still at a step or has said nothing.
 
 ## Privacy
 
-- The panel itself sends nothing anywhere. Your settings stay on your computer.
-- What Antigravity reads during a job goes to Google and counts against your Antigravity quota.
+- The panel itself sends nothing anywhere. What it keeps stays on your computer: your language, view, switches and chosen model, and the last limits and model list from `agy`, with the time pictures can be made again.
+- Each Antigravity job sends Google the task Claude wrote for it, which may quote your chat or files, and whatever Antigravity reads in the project. **The plugin does not hold back files with secrets, such as `.env`.** If a project has any, turn the switch off before you work in it. All of it counts against your Antigravity quota.
 - Turning the Antigravity switch off stops the three tools and any job they have under way. It does not stop `agy` itself: a command or script that starts `agy` still runs and still sends what it reads to Google.
-- While the switch is on, the panel runs `agy usage` and `agy models` to show your limits and models. While it is off, the panel runs neither.
-- To show runs started from commands, it reads the files `agy` keeps in `~/.gemini/antigravity-cli`, also while the switch is off.
+- While the switch is on, the panel runs `agy usage` and `agy models` to show your limits and models, also when a session starts and before any job. `agy` may contact Google for them. While the switch is off, the panel runs neither.
+- To show runs started from commands, it reads the files `agy` keeps in `~/.gemini/antigravity-cli`, your prompts and its answers among them, also while the switch is off. They stay on your computer.
+- Pictures are copied into your project. The originals stay in that folder of `agy`'s.
 
 ## Development
 
