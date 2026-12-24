@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.20.0 - 2026-12-24
+
+### Added
+
+- The map has light effects, made with [TsubuNova](licenses/TsubuNova-MIT.txt). Each god has its own while at work: Zeus lightning, Hermes wind and leaves, Minerva a star compass, Thor violet thunder, Vulcan a whirl of fire and Apollo a golden sun.
+- An island lights up while a cat works there: braziers in the hall, stars over the library, embers at the forge, a ring in the arena and ripples in the harbour. Its signboard glints as work begins.
+- A cat that comes home from work is welcomed: its weapon flares and petals fall about it, three times. If its work failed, a little rain falls on it instead.
+- The trees in blossom on the meadow shed petals while any cat is at work.
+
+If your system asks for reduced motion the effects stand still.
+
+### Changed
+
+- A token count that would read the same as before no longer has the panel redrawn, and a redraw no longer goes over long Antigravity answers that nobody has open.
+
 ## 1.18.4 - 2026-12-23
 
 ### Fixed

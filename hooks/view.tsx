@@ -15,6 +15,8 @@ import { landOf } from './art/land'
 import { colorOf, sceneOf } from './cast'
 import { ANTIGRAVITY, catOf, tradeOf } from './cats'
 import { colorOfGear, iconOf } from './gear'
+import { EFFECTS } from './art/effects'
+import { type Effect, SIGHTS, effectOf } from './effect'
 import { FEET, FIGURE, figureOf, walkerOf } from './figure'
 import { type Place, type Realm, gather, isBeside, lineUp, mapFor, placeOf, seatsOf, thoughtsOf } from './map'
 import {
@@ -23,6 +25,7 @@ import {
   isFinished,
   needsLook,
   poseOfStep,
+  short,
   shortName,
   totalOf,
 } from './office'
@@ -132,6 +135,14 @@ type Ui = Pick<
 type SvgTag = Elements['desktop']['Svg']
 
 const MAX_CARDS = 8
+/** How wide the light about a cat is, in units of the figure. */
+const AURA = 122
+/** The same about its weapon. */
+const FLARE = 62
+/** And of the petals that fall about one just home. */
+const SHOWER = 150
+/** For so long after it came home a cat is welcomed: until the last petal is down. */
+const WELCOME = 3 * EFFECTS.petals.lasts
 const MAX_LIVE_STEPS = 4
 const MAX_GEARS = 6
 
@@ -201,13 +212,6 @@ const lasted = (ms: number, words: Words): string => {
 
   return words.lasted(Math.floor(seconds / 60), seconds % 60)
 }
-
-const short = (count: number): string =>
-  count < 1000
-    ? `${count}`
-    : count < 999_950
-      ? `${(count / 1000).toFixed(1)}k`
-      : `${(count / 1_000_000).toFixed(1)}M`
 
 /** What was done, by kind: `Read 5 · Run 3`. */
 const tallyOf = (activity: Activity, words: Words): string =>
@@ -947,6 +951,39 @@ export const drawOffice = (
         })),
       ),
     )
+    type Seated = (typeof standing)[number]['seated'][number]
+    const isThere = ({ key }: Seated) => standers[key]?.walk === undefined
+    /** At work where it stands: it has its aura, and its island its sight. */
+    const isStill = (one: Seated) => one.card !== undefined && isBusy(one.card) && isThere(one)
+    /** Just home from work. One that only moves over for another is not welcomed again. */
+    const isBack = ({ key, card }: Seated) => {
+      const cameAt = standers[key]?.cameAt
+
+      return card !== undefined && isFinished(card.pose) && cameAt !== undefined && now >= cameAt && now - cameAt < WELCOME
+    }
+    const lit = new Set(standing.filter(({ seated }) => seated.some(isStill)).map(({ place }) => place))
+    /** An effect about a point of the map, so many pixels wide, as far as the map goes. */
+    const light = (key: string, effect: Effect, x: number, y: number, wide: number, times?: number) => {
+      const left = Math.max(0, x - wide / 2)
+      const right = Math.min(width, x + wide / 2)
+      const top = Math.max(0, y - wide / 2)
+      const share = (at: number, middle: number) => (at - middle) / wide + 0.5
+      const part = { left: share(left, x), right: share(right, x), top: share(top, y) }
+
+      return hang(
+        key,
+        (left + right) / 2 / width,
+        top,
+        trim(
+          {
+            source: effectOf(effect, times, part),
+            width: Math.round(right - left),
+            height: Math.round(y + wide / 2 - top),
+          },
+          ' ',
+        ),
+      )
+    }
     const pixels = ({ x, y }: { x: number; y: number }) => ({ x: x * scale, y: y * scale })
 
     /** A cat on its way can be pressed too: work may be over before it is there. */
@@ -1029,8 +1066,53 @@ export const drawOffice = (
               x / land.width,
               // A little low on the board, which is painted on the rock: paws hold its edge.
               sign * scale - 8,
-              trim(signOf(says, Math.round(board * scale - 10)), says),
+              trim(signOf(says, Math.round(board * scale - 10), lit.has(place)), says),
             )
+          })}
+          {standing.flatMap(({ place, seated }) => {
+            const { x, y, grass } = land.spots[place]
+
+            return [
+              ...((place === 'meadow' ? lit.size > 0 : lit.has(place)) ? SIGHTS[place] : []).map((sight, one) =>
+                light(
+                  `sight-${place}-${one}`,
+                  sight.effect,
+                  (x + sight.x * grass) * scale,
+                  (y + sight.y * grass) * scale,
+                  sight.wide * grass * scale,
+                ),
+              ),
+              ...seated.filter(isStill).map(({ key, type, at }) => {
+                const { effect, feet } = catOf(type).aura
+                const wide = AURA * size
+
+                return light(`aura-${key}`, effect, at.x * scale, at.y * scale + (0.5 - feet) * wide, wide)
+              }),
+              // Home from work it holds up its weapon, and that flares as petals fall. If the
+              // work failed, it rains.
+              ...seated.filter(isBack).flatMap(({ key, type, card, at }) => {
+                // By the homecoming: another cat of its kind that joins it gives the seat its name.
+                const home = `${standers[key]!.cameAt}-${Math.round(at.x)}-${Math.round(at.y)}`
+
+                if (card!.pose === 'failed') {
+                  return [light(`rain-${home}`, 'rain', at.x * scale, (at.y - 34) * scale, SHOWER * size, 6)]
+                }
+
+                const { effect, weapon } = catOf(type).aura
+
+                return [
+                  light(`petals-${home}`, 'petals', at.x * scale, (at.y - 30) * scale, SHOWER * size, 3),
+                  light(
+                    `flare-${home}`,
+                    effect,
+                    at.x * scale + (weapon.x - FIGURE.width / 2) * size,
+                    at.y * scale + (weapon.y - FEET) * size,
+                    FLARE * size,
+                    3,
+                  ),
+                ]
+              }),
+            ]
           })}
           {/* Under those who stand, so that none of them is out of reach. */}
           {standing.flatMap(({ seated }) =>

@@ -51,6 +51,8 @@ The panel starts in Thai. Pick another language from the menu at the bottom of t
 
 Each god has a weapon: Zeus a thunderbolt, Hermes a caduceus, Minerva a spear and shield, Thor his hammer Mjolnir, Apollo a bow and Vulcan a forging hammer. A cat holds it while it thinks or celebrates, sleeps beside it, and carries it on its back when it walks. At work its paws are full.
 
+While a cat works, light of its own kind plays behind it and the island it is on lights up. When it comes home its weapon flares and petals fall, or a little rain if its work failed. The trees on the meadow shed petals while any cat is at work. The effects are still if your system asks for reduced motion.
+
 You can use these names in the chat. When you write "Have Hermes look for it", the plugin adds a short note to your message that tells Claude which agent you mean.
 
 ## What the panel shows
@@ -138,6 +140,7 @@ claude plugin validate .
 | `hooks/register.tsx` | The hooks, the tools and the saved settings |
 | `hooks/view.tsx` | What the panel draws |
 | `hooks/map.ts`, `hooks/walk.ts` | Islands, bridges, seats and walking |
+| `hooks/effect.ts`, `hooks/art/effects.ts` | Light effects on the map |
 | `hooks/lettering.ts` | Lettering on the map, with Thai mark placement |
 | `hooks/words.ts`, `hooks/names.ts` | Words and cat names in each language |
 | `hooks/art/` | Generated pictures and letter outlines |
@@ -151,6 +154,7 @@ What changed in each version is in the [changelog](CHANGELOG.md).
 ## Credits
 
 - The cats and the scenery were painted with Google's Nano Banana; the bridges, most of the weapons and the cats seen from behind were modelled in Blender.
+- The light effects were made with TsubuNova, under the [MIT License](licenses/TsubuNova-MIT.txt).
 - The lettering is [Mitr](https://github.com/cadsondemak/mitr) by the Mitr Project Authors, under the [SIL Open Font License 1.1](licenses/Mitr-OFL.txt).
 
 ## License

@@ -35,6 +35,7 @@ import {
   plus,
   poseOf,
   poseOfTool,
+  short,
   spend,
   spentOf,
   startTool,
@@ -719,6 +720,8 @@ type Change = (all: Activities) => Activities
 const desk = {
   /** The cats as last drawn: a drawing may not write what it reads. */
   ground: undefined as Ground | undefined,
+  /** What that drawing was made from. */
+  drawn: { all: {} as Activities, hasCard: false },
   /** Changes that wait for the next write, which takes them along in their order. */
   held: [] as Change[],
   isReleasing: false,
@@ -769,8 +772,21 @@ const noteGuesses = async ($: EngineInterface): Promise<void> => {
     return
   }
 
-  const soFar = [...desk.guesses]
-  desk.guesses.clear()
+  // Not by `read`: under a request that runs on it may tell what was before a press.
+  const { all, hasCard } = desk.drawn
+  // A card counts to the last token, the map by the hundred once past a thousand.
+  const write = hasCard ? String : short
+  const shown = ({ read, written }: Spent) => write(read + written)
+  // What would read the same as before waits: it would be a drawing of nothing new.
+  const soFar = [...desk.guesses].filter(
+    ([loop, spent]) => shown(spent) !== shown(all[loop]?.spent ?? NOTHING),
+  )
+  soFar.forEach(([loop]) => desk.guesses.delete(loop))
+
+  if (soFar.length === 0) {
+    return
+  }
+
   await noteNow($, all => soFar.reduce((rest, [loop, spent]) => spend(rest, loop, spent), all))
 }
 
@@ -1339,17 +1355,17 @@ export const register: Register = on => {
       // Only to be drawn again when a cat arrives.
       read($, arrivals),
     ])
+    desk.drawn = { all: told, hasCard: viewed === 'cards' || inView !== '' }
     const words = WORDS[spoken]
-    // All that others wrote and the panel shows.
-    const [all, visitors, offered] = readable([told, present, catalog] as const)
-    const guest = visitors.find(one => one.id === shown)
+    const opened = present.find(one => one.id === shown)
 
-    if (guest?.answer !== undefined) {
+    if (opened?.answer !== undefined) {
+      const guest = readable(opened)
       const page = {
         language: spoken,
         member: memberOfGuest(guest, words),
-        activity: all[guest.id],
-        answer: guest.answer,
+        activity: readable(told[guest.id]),
+        answer: guest.answer!,
         onBack: () => update($, reading, () => ''),
       }
 
@@ -1362,6 +1378,16 @@ export const register: Register = on => {
       return drawAnswer(ui, page, ui.Svg)
     }
 
+    // All that others wrote and the panel shows; of the rest there may be much.
+    const [all, visitors, offered] = readable([
+      Object.fromEntries(
+        [MAIN, ...agents.map(({ id }) => id), ...present.map(({ id }) => id)].flatMap(id =>
+          told[id] ? [[id, told[id]]] : [],
+        ),
+      ) as Activities,
+      present.map(({ answer, ...one }) => ({ ...one, hasAnswer: answer !== undefined })),
+      catalog,
+    ] as const)
     const members = readable([
       ...agents.map(one => memberOfAgent(one, words)),
       ...visitors.map(one => memberOfGuest(one, words)),
@@ -1392,7 +1418,7 @@ export const register: Register = on => {
         }
       }
 
-      if (visitors.some(one => one.id === member.id && one.answer)) {
+      if (visitors.some(one => one.id === member.id && one.hasAnswer)) {
         return {
           key: `read-${member.id}`,
           label: words.viewAnswer,

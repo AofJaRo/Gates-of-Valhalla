@@ -33,7 +33,11 @@ export type Seat = {
   enters?: Stop
 }
 
-export type Stander = Pick<Seat, 'kind' | 'at' | 'among'> & { walk?: Walk }
+export type Stander = Pick<Seat, 'kind' | 'at' | 'among'> & {
+  walk?: Walk
+  /** When it comes, or came, to its seat from another island; not known of one that has moved over since. */
+  cameAt?: number
+}
 
 /** The map as last drawn; another map has other seats. */
 export type Ground = { map: string; cats: Record<string, Stander> }
@@ -390,7 +394,7 @@ export const settle = (
   const crowdOf = (key: string): Stander | undefined =>
     Object.values(before ?? {}).find(({ among }) => among?.includes(key))
 
-  const settingOut: { key: string; isOnItsWay: boolean }[] = []
+  const settingOut: { key: string; isOnItsWay: boolean; isFromElsewhere: boolean }[] = []
   const cats = seats.map(({ key, kind, at, among, enters }): [string, Stander] => {
     const cat = { kind, at, ...(among && { among }) }
     const other = gone.findIndex(one => one.kind === kind)
@@ -412,7 +416,7 @@ export const settle = (
     const walk = isWalking(last, now) ? last.walk : undefined
 
     if (apart(last.at, at) < 1) {
-      return [key, { ...cat, walk }]
+      return [key, { ...cat, walk, ...(last.cameAt !== undefined && { cameAt: last.cameAt }) }]
     }
 
     const others = seats.filter(one => one.key !== key).map(one => one.at)
@@ -421,7 +425,12 @@ export const settle = (
       Math.min(LONGEST, Math.max(SHORTEST, lengthOf(way) / SPEED)),
     )
 
-    settingOut.push({ key, isOnItsWay: walk !== undefined && now > walk.startedAt })
+    settingOut.push({
+      key,
+      isOnItsWay: walk !== undefined && now > walk.startedAt,
+      isFromElsewhere:
+        last.at.place !== at.place || (last.cameAt !== undefined && last.cameAt > now),
+    })
 
     const spent = walk ? now - walk.startedAt : 0
     const leap = walk?.leaps.find(({ from, to }) => from < spent && spent < to)
@@ -484,6 +493,14 @@ export const settle = (
         (walk.startedAt - now) / TICK,
         walk.leaps[0],
       ),
+    }
+  })
+
+  settingOut.forEach(({ key, isFromElsewhere }) => {
+    const { startedAt, lasts } = ground[key]!.walk!
+
+    if (isFromElsewhere) {
+      ground[key]!.cameAt = startedAt + lasts
     }
   })
 

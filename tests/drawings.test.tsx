@@ -34,7 +34,7 @@ const agentOf = (id: string) =>
   }) as AgentInfo
 
 /** An engine that counts its drawings, whose requests and tools end when told to. */
-const seat = (on: On, loops: string[]) => {
+const seat = (on: On, loops: string[], words = 50) => {
   const clock = mock.clock(on)
   mock.store(on)
   let drawings = 0
@@ -65,7 +65,7 @@ const seat = (on: On, loops: string[]) => {
     void endOf(e.turnId).then(() => (isOver = true))
 
     while (!isOver) {
-      yield { kind: 'text', index: 0, text: 'word'.repeat(50) } as TurnStepChunk
+      yield { kind: 'text', index: 0, text: 'word'.repeat(words) } as TurnStepChunk
       await clock.sleep(200)
     }
 
@@ -120,6 +120,31 @@ test('however many cats count, the panel is drawn once a second for it', async (
   const over = drawings()
   await clock.advance(10_000)
   expect(drawings()).toBe(over)
+  await ui.unmount()
+})
+
+test('a count that would read the same is not drawn again', async ($, on) => {
+  // It writes forty tokens a second, and past a thousand the panel counts by the hundred.
+  const { clock, end, drawings } = seat(on, ['a1'], 4)
+  const ui = await $.ui.mount(PANE as never)
+  await $.turn.start({ text: 'go', turnId: 'a1', agentId: 'a1' } as never)
+  await clock.advance(6000)
+  const step = (async () => {
+    for await (const _ of $.turn.step({ turnId: 'a1', index: 0, model: 'm', messageCount: 1, agentId: 'a1' } as never));
+  })()
+  await clock.advance(30_000)
+  const before = drawings()
+  await clock.advance(10_000)
+  expect(drawings() - before).toBe(4)
+
+  // On its card it counts to the last token, so there each second tells something new.
+  await ui.press({ key: 'cat-a1' })
+  const opened = drawings()
+  await clock.advance(5000)
+  expect(drawings() - opened).toBe(5)
+  end('a1')
+  await clock.advance(1000)
+  await step
   await ui.unmount()
 })
 

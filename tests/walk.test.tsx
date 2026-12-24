@@ -142,6 +142,25 @@ test('the sleeper that wakes is the agent that sets off, and others come from th
   expect(other.cats.a!.walk).toBeUndefined()
 })
 
+test('the map knows when a cat came home, until it moves over for another', async () => {
+  const one = (place: Place, x = 0) => [seat('a', on(place, WIDE.spots[place].x + x, WIDE.spots[place].y + 18))]
+  const first = settle(undefined, WIDE, one('library'), 0)
+  // Where it stood at first it came at no time.
+  expect(first.cats.a!.cameAt).toBeUndefined()
+
+  const off = settle(first, WIDE, one('meadow'), 1000)
+  const { startedAt, lasts } = off.cats.a!.walk!
+  expect(off.cats.a!.cameAt).toBe(startedAt + lasts)
+
+  // Sent to another seat there before it has arrived, it arrives at that one.
+  const turned = settle(off, WIDE, one('meadow', 40), 1100).cats.a!
+  expect(turned.cameAt).toBe(turned.walk!.startedAt + turned.walk!.lasts)
+
+  const home = settle(off, WIDE, one('meadow'), 9000)
+  expect(home.cats.a!.cameAt).toBe(startedAt + lasts)
+  expect(settle(home, WIDE, one('meadow', 40), 9100).cats.a!.cameAt).toBeUndefined()
+})
+
 test('a step aside on the same island goes straight', async () => {
   const first = settle(undefined, WIDE, [seat('a', on('library', 98, 150))], 0)
   const { walk } = settle(first, WIDE, [seat('a', on('library', 132, 150))], 0).cats.a!

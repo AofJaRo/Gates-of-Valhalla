@@ -86,6 +86,14 @@ export const plus = (a: Spent, b: Spent): Spent => ({
 /** The one number to go by; what is read again would drown the rest of it. */
 export const totalOf = ({ read, written }: Spent): number => read + written
 
+/** A count as the panel writes it. */
+export const short = (count: number): string =>
+  count < 1000
+    ? `${count}`
+    : count < 999_950
+      ? `${(count / 1000).toFixed(1)}k`
+      : `${(count / 1_000_000).toFixed(1)}M`
+
 /** The API's own count of one request. */
 export const spentOf = (usage: {
   input_tokens: number

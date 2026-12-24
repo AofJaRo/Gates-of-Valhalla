@@ -1,4 +1,5 @@
 import { PLAQUE, PURSE, TABLET } from './art/trims'
+import { effectIn } from './effect'
 import { leastOf, lettersOf, widthOf } from './lettering'
 
 /** The panel's own cat details, drawn since no element has them. */
@@ -175,10 +176,12 @@ export const tabletOf = (
   )
 }
 
-/** What a signboard says; the board itself is painted on the land. */
-export const signOf = (text: string, width: number): Trim =>
+/** What a signboard says; the board itself is painted on the land. It glints as work begins there. */
+export const signOf = (text: string, width: number, isLit = false): Trim =>
   drawn(
     width,
     20,
-    lettersOf(text, { x: width / 2, y: 14.700, size: 13, most: width - 6 }, { fill: '#FFF0C8', edge: '#3A1F0E' }),
+    // Behind the letters, which stay as clear as they were.
+    (isLit ? effectIn('glint', { x: width - 13, y: 10, wide: 26, times: 3 }) : '') +
+      lettersOf(text, { x: width / 2, y: 14.700, size: 13, most: width - 6 }, { fill: '#FFF0C8', edge: '#3A1F0E' }),
   )
