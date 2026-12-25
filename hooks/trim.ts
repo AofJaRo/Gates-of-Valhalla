@@ -101,7 +101,7 @@ const stretched = (
   piece(left, 0, 0, ends.left, height) +
   piece(right, width - ends.right, 0, ends.right, height)
 
-const PLATE = 24
+export const PLATE = 24
 const LAUREL = 12
 /** What the laurels take of a plaque's width. */
 const WREATH = 19

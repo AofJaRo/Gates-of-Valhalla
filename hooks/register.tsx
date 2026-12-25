@@ -33,6 +33,8 @@ import {
   forget,
   guessOf,
   isFinished,
+  markAsked,
+  isLoading,
   needsLook,
   plus,
   poseOf,
@@ -45,7 +47,7 @@ import {
   totalOf,
 } from './office'
 import { readable } from './readable'
-import { activityOf, answerOf, folderOf, isBegunHere, runOf } from './run'
+import { activityOf, answerOf, foldersOf, isBegunHere, runOf } from './run'
 import { teamNote } from './team'
 import {
   type Card,
@@ -54,6 +56,7 @@ import {
   drawAnswer,
   drawOffice,
   forgetWalks,
+  spentBy,
 } from './view'
 import type { Realm } from './map'
 import { type Ground, type Seat, isWalking, lastArrival, settle } from './walk'
@@ -126,6 +129,8 @@ const isAntigravityOn = atom(
 )
 /** Where the choice is kept for the sessions after this one. */
 const KEPT = 'isAntigravityOn'
+/** Where a chat says when it was last switched off, for jobs from before a reload of the mod. */
+const SWITCHED_OFF = 'switchedOff'
 
 const isTeamMode = atom(
   { plugin: 'gates-of-valhalla', key: 'isTeamMode' } as const,
@@ -147,7 +152,7 @@ const view = atom({ plugin: 'gates-of-valhalla', key: 'view' } as const, 'map' a
 const KEPT_VIEW = 'view'
 const chosen = atom({ plugin: 'gates-of-valhalla', key: 'chosen' } as const, '')
 
-/** How many walks over the map have come to their end: each asks for a drawing. */
+/** How many drawings were asked for to show cats at the end of their walks. */
 const arrivals = atom({ plugin: 'gates-of-valhalla', key: 'arrivals' } as const, 0)
 /** A walk is drawn a little past its end, never cut short of it. */
 const AFTER_WALK = 40
@@ -194,7 +199,7 @@ const memberOfAgent = (agent: AgentInfo, words: Words): Member => {
     description: agent.description,
     startTime: agent.startTime,
     status: agent.status,
-    ...(agent.usage && { spent: agent.usage.map(spentOf).reduce(plus, NOTHING) }),
+    ...(agent.usage?.length ? { spent: agent.usage.map(spentOf).reduce(plus, NOTHING) } : {}),
     hasTranscript: true,
   }
 }
@@ -279,10 +284,10 @@ const learnPainting = async (
 
   if (at !== undefined) {
     await holdPainting($, at, now)
-    await $.store.set(KEPT_PAINTING, at)
+    await $.store.set(KEPT_PAINTING, at).catch(() => {})
   } else if (images.length > 0) {
     await update($, painting, () => null)
-    await $.store.set(KEPT_PAINTING, 0)
+    await $.store.set(KEPT_PAINTING, 0).catch(() => {})
   }
 }
 
@@ -421,8 +426,14 @@ type Lookout = {
   until: number
   /** agy's locks as last seen: by conversation, when it was made. */
   known: Map<string, number>
-  /** The runs being followed, with how much of each has been read and since when it has been so. */
-  followed: Map<string, { length: number; since: number }>
+  /** agy's logs that have nothing more to tell of who began. */
+  logs: Set<string>
+  /** When the looking began. */
+  from: number
+  /** When each run followed was asked for: a conversation may be taken up again. */
+  asked: Map<string, number>
+  /** The runs being followed, with how much of each has been read and how many looks ago it grew. */
+  followed: Map<string, { length: number; quiet: number }>
   /** The runs of the office's own tools, which tell of themselves. */
   own: Set<string>
   /** Those of them that have not said yet which conversation is theirs. */
@@ -444,6 +455,41 @@ const locksOf = async ($: EngineInterface): Promise<Map<string, number> | undefi
   }
 }
 
+/** What agy's logs are, one for each time it ran. */
+const logsOf = async ($: EngineInterface) => {
+  try {
+    const all = await $.fs.list(`${await agyHome($)}/log`)
+
+    return all.filter(({ name }) => name.endsWith('.log'))
+  } catch {
+    return []
+  }
+}
+
+const readLog = async ($: EngineInterface, name: string): Promise<string> =>
+  $.fs.read(`${await agyHome($)}/log/${name}`, { length: LOG_START }).catch(() => '')
+
+const readTranscript = async ($: EngineInterface, conversation: string): Promise<string> =>
+  $.fs
+    .read(
+      `${await agyHome($)}/brain/${conversation}/.system_generated/logs/transcript_full.jsonl`,
+    )
+    .catch(() => '')
+
+/** Takes what there is of agy's as known, and looks for what comes after. */
+const beginLooking = async ($: EngineInterface, lookout: Lookout): Promise<void> => {
+  const [locks, logs, now] = await Promise.all([locksOf($), logsOf($), $.clock.now()])
+
+  if (locks === undefined || lookout.isLooking) {
+    return
+  }
+
+  lookout.known = locks
+  lookout.logs = new Set(logs.map(({ name }) => name))
+  lookout.from = now
+  void lookOut($, lookout)
+}
+
 /** Reads one run anew. Answers whether it is over. */
 const follow = async (
   $: EngineInterface,
@@ -458,28 +504,27 @@ const follow = async (
     () => true,
     () => false,
   )
-  const transcript = await $.fs
-    .read(`${home}/brain/${conversation}/.system_generated/logs/transcript_full.jsonl`)
-    .catch(() => '')
-
+  const transcript = await readTranscript($, conversation)
   const now = await $.clock.now()
   const was = lookout.followed.get(conversation)
   const isSame = was !== undefined && transcript.length === was.length
-  const since = isSame ? was.since : now
+  // Looks, not time: the computer may have slept, and the run with it.
+  const quiet = isSame ? was.quiet + 1 : 0
   const run = runOf(transcript)
+  lookout.asked.set(conversation, run.startedAt ?? 0)
   // Elsewhere anyone may read it, so there a run is over once it is silent: soon
   // after its last words, much later without any. While a painter is at work agy
   // has said something too, and waits.
   const isAtWork = run.text === '' || run.steps.some(({ state }) => state === 'running')
   const isOver = (await isWindows($))
     ? isFree
-    : now - since >= (isAtWork ? SILENT_WITHOUT : SILENT_AFTER)
+    : quiet * LOOK_EVERY >= (isAtWork ? SILENT_WITHOUT : SILENT_AFTER)
+  lookout.followed.set(conversation, { length: transcript.length, quiet })
 
   if (!isOver && isSame) {
     return false
   }
 
-  lookout.followed.set(conversation, { length: transcript.length, since })
   const images = isOver ? await picturesOf($, conversation, run.startedAt).catch(() => []) : []
   const folder = `${home}/brain/${conversation}`.replaceAll('\\', '/')
   const answer = isOver
@@ -515,38 +560,122 @@ const follow = async (
   return isOver
 }
 
+/** One of the office's own is over: from here on a command may take it up again. */
+const letGo = async (
+  $: EngineInterface,
+  { known, asked: heard, own, logs }: Lookout,
+  conversation: string,
+  since: number,
+): Promise<void> => {
+  const madeAt = (await locksOf($))?.get(conversation)
+
+  if (madeAt !== undefined) {
+    // The logs so far tell of the job itself.
+    for (const { name, mtimeMs } of await logsOf($)) {
+      if (mtimeMs >= since && !logs.has(name) && (await readLog($, name)).includes(conversation)) {
+        logs.add(name)
+      }
+    }
+
+    known.set(conversation, madeAt)
+    heard.set(conversation, await $.clock.now())
+    own.delete(conversation)
+  }
+}
+
+/** Whether one of this session's commands may have begun a run in one of `places`. */
+const isOfOurs = async (
+  $: EngineInterface,
+  { texts }: Lookout,
+  places: string[],
+): Promise<boolean> => {
+  const now = await $.clock.now()
+  const here = {
+    cwd: await $.session.cwd(),
+    home: (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? '',
+    commands: [...texts.values()].filter(({ until }) => until > now).map(({ text }) => text),
+  }
+
+  return places.some(place => isBegunHere(place, here))
+}
+
 /** Whether a run is this session's; undefined while its log does not say. */
 const isOurs = async (
   $: EngineInterface,
-  { texts }: Lookout,
+  lookout: Lookout,
   conversation: string,
   madeAt: number,
 ): Promise<boolean | undefined> => {
-  const now = await $.clock.now()
-  const folder = `${await agyHome($)}/log`
-  const logs = await $.fs.list(folder).catch(() => [])
+  for (const { name, mtimeMs } of await logsOf($)) {
+    const places =
+      mtimeMs < madeAt - LOG_LATE ? [] : foldersOf(await readLog($, name), conversation)
 
-  for (const { name, mtimeMs } of logs) {
-    if (!name.endsWith('.log') || mtimeMs < madeAt - LOG_LATE) {
-      continue
-    }
-
-    const log = await $.fs.read(`${folder}/${name}`, { length: LOG_START }).catch(() => '')
-    const place = folderOf(log, conversation)
-
-    if (place !== undefined) {
-      const commands = [...texts.values()].filter(({ until }) => until > now)
-
-      return isBegunHere(place, {
-        cwd: await $.session.cwd(),
-        home: (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? '',
-        commands: commands.map(({ text }) => text),
-      })
+    if (places.length > 0) {
+      return isOfOurs($, lookout, places)
     }
   }
 
-  // Runs begun in the same second share one log, which may leave some out.
-  return now - madeAt < LOG_LATE ? undefined : true
+  return (await $.clock.now()) - madeAt < LOG_LATE ? undefined : true
+}
+
+const seatRun = async (
+  $: EngineInterface,
+  { followed }: Lookout,
+  conversation: string,
+  startTime: number,
+): Promise<void> => {
+  followed.set(conversation, { length: 0, quiet: 0 })
+  const guest: Guest = {
+    id: `agy-${conversation}`,
+    host: MAIN,
+    run: conversation,
+    work: 'ask',
+    model: '',
+    description: '',
+    startTime,
+  }
+  await update($, guests, all => seat(all, guest))
+  // Taken up again, its last answer is gone, and the next is not to open by itself.
+  await update($, reading, was => (was === guest.id ? '' : was))
+  await noteNow($, all => startTurn(all, guest.id, startTime))
+}
+
+/**
+ * Seats the runs that take up an old conversation (`agy --continue`): its lock
+ * stays as it was, so that a new log alone tells of them.
+ */
+const seatContinued = async ($: EngineInterface, lookout: Lookout): Promise<void> => {
+  const { known, followed, own, logs, asked: heard, from } = lookout
+  const now = await $.clock.now()
+
+  for (const { name, mtimeMs } of await logsOf($)) {
+    if (logs.has(name)) {
+      continue
+    }
+
+    const log = await readLog($, name)
+    const named = [...known.keys()].filter(one => log.includes(one))
+
+    if (named.some(one => own.has(one) || followed.has(one)) || now - mtimeMs > COMMAND_LASTS) {
+      logs.add(name)
+      continue
+    }
+
+    for (const conversation of named) {
+      const { startedAt = 0 } = runOf(await readTranscript($, conversation))
+
+      // agy tells time in whole seconds. Until the new question is there, the old answer is.
+      if (startedAt <= (heard.get(conversation) ?? from - 1000)) {
+        continue
+      }
+
+      logs.add(name)
+
+      if (await isOfOurs($, lookout, foldersOf(log, conversation))) {
+        await seatRun($, lookout, conversation, startedAt)
+      }
+    }
+  }
 }
 
 /** Answers whether a new run is still to be told apart. */
@@ -557,8 +686,14 @@ const lookOnce = async ($: EngineInterface, lookout: Lookout): Promise<boolean> 
   const news = [...(locks ?? [])].filter(([one, madeAt]) => known.get(one) !== madeAt)
 
   for (const [conversation, madeAt] of news) {
+    // One of the office's own that ended while this looked at the others.
+    if (known.get(conversation) === madeAt) {
+      continue
+    }
+
     if (!own.has(conversation) && lookout.unnamed > 0) {
       // It may be the office's own: the next look will tell.
+      isUnsure = true
       continue
     }
 
@@ -572,26 +707,16 @@ const lookOnce = async ($: EngineInterface, lookout: Lookout): Promise<boolean> 
 
     known.set(conversation, madeAt)
 
-    if (!isShown) {
-      continue
+    if (isShown) {
+      await seatRun($, lookout, conversation, madeAt)
     }
-
-    followed.set(conversation, { length: 0, since: madeAt })
-    const guest: Guest = {
-      id: `agy-${conversation}`,
-      host: MAIN,
-      run: conversation,
-      work: 'ask',
-      model: '',
-      description: '',
-      startTime: madeAt,
-    }
-    await update($, guests, all => seat(all, guest))
-    await noteNow($, all => startTurn(all, guest.id, madeAt))
   }
 
+  await seatContinued($, lookout)
+
   for (const conversation of [...followed.keys()]) {
-    if (await follow($, lookout, conversation)) {
+    // One that cannot be read or noted now does not keep the others from it.
+    if (await follow($, lookout, conversation).catch(() => false)) {
       followed.delete(conversation)
       void askAgy($)
     }
@@ -618,7 +743,12 @@ const lookOut = async ($: EngineInterface, lookout: Lookout): Promise<void> => {
       await $.clock.sleep(LOOK_EVERY)
       const isUnsure = await lookOnce($, lookout)
       isBusy =
-        !isEnding || isUnsure || lookout.commands > 0 || lookout.followed.size > 0
+        !isEnding ||
+        isUnsure ||
+        lookout.commands > 0 ||
+        lookout.followed.size > 0 ||
+        // A command in the background may have come and gone during this look.
+        (await $.clock.now()) < lookout.until
     }
   } catch {
     // The mod was unloaded: its next copy takes the runs up again.
@@ -627,11 +757,30 @@ const lookOut = async ($: EngineInterface, lookout: Lookout): Promise<void> => {
   }
 }
 
-/** Brings a run's pictures from agy's own folder into the project. */
+/** Takes up the runs nobody follows: those from before a reload go on through it. */
+const takeUp = async (
+  $: EngineInterface,
+  lookout: Lookout,
+  seated: Guest[],
+): Promise<void> => {
+  const going = seated.flatMap(({ run, answer }) =>
+    run !== undefined && answer === undefined ? [run] : [],
+  )
+
+  if (going.length === 0 || lookout.isLooking) {
+    return
+  }
+
+  going.forEach(run => lookout.followed.set(run, { length: 0, quiet: 0 }))
+  await beginLooking($, lookout)
+}
+
+/** Brings a run's pictures from agy's own folder into the project, and adds each to `brought`. */
 const bringPictures = async (
   $: EngineInterface,
   conversation: string,
-): Promise<string[]> => {
+  brought: string[],
+): Promise<void> => {
   const from = `${await agyHome($)}/brain/${conversation}`
   const to = `${await $.session.cwd()}/${PICTURES}`.replaceAll('\\', '/')
   const names = await picturesOf($, conversation)
@@ -646,9 +795,8 @@ const bringPictures = async (
 
   for (const name of names) {
     await $.fs.copy(`${from}/${name}`, `${to}/${name}`)
+    brought.push(`${to}/${name}`)
   }
-
-  return names.map(name => `${to}/${name}`)
 }
 
 /** The file a writing tool of agy's names, by whichever name it gives it. */
@@ -661,7 +809,7 @@ const pathOf = (input: Record<string, unknown>): string =>
 /** Why Antigravity may write nothing in this session's folder; undefined where it may. */
 const objectionTo = async ($: EngineInterface): Promise<string | undefined> => {
   if (await isHome($)) {
-    return 'This session runs in the home folder or above it, where Antigravity could change personal files. Ask the person to open a project folder first.'
+    return 'This session runs in the home folder, above it or at the root of a drive, where Antigravity could change personal files. Ask the person to open a project folder first.'
   }
 
   return isSealed(await $.session.cwd())
@@ -747,6 +895,8 @@ const desk = {
   isReleasing: false,
   /** What each loop has used by now, its request under way included, until it is noted. */
   guesses: new Map<string, Spent>(),
+  /** While a request of the lead's is under way: its count without the guess at that one. */
+  counted: undefined as Spent | undefined,
   /** Requests under way. */
   requests: 0,
   stopCounting: () => {},
@@ -809,6 +959,37 @@ const noteGuesses = async ($: EngineInterface): Promise<void> => {
   await noteNow($, all => soFar.reduce((rest, [loop, spent]) => spend(rest, loop, spent), all))
 }
 
+/**
+ * Begins a session with the choices of the last. One under way has its own: another
+ * chat may have chosen otherwise since, and a reload of the mod is no reason to follow it.
+ * Answers whether it began one.
+ */
+const settleIn = async ($: EngineInterface): Promise<boolean> => {
+  const { version } = await $.state.get({
+    plugin: 'gates-of-valhalla',
+    key: 'isAntigravityOn',
+  } as const)
+
+  if (version > 0) {
+    return false
+  }
+
+  const [tongue, viewed, isTeam, isOn, picked] = await Promise.all(
+    [KEPT_LANGUAGE, KEPT_VIEW, KEPT_TEAM, KEPT, KEPT_PICK].map(key => $.store.get(key)),
+  )
+  await Promise.all([
+    update($, language, () => languageOf(tongue)),
+    update($, view, () => (viewed === 'cards' ? 'cards' : 'map')),
+    update($, isTeamMode, () => isTeam === true),
+    update($, isAntigravityOn, () => isOn !== false),
+    update($, pick, () => (typeof picked === 'string' ? picked : '')),
+  ])
+  // What agy told went with the last session.
+  asked.hasModels = false
+
+  return true
+}
+
 /** Has the panel forget what agents did for earlier messages, but for the latest of them. */
 const forgetOld = async ($: EngineInterface): Promise<void> => {
   const all = await read($, activities)
@@ -820,18 +1001,27 @@ const forgetOld = async ($: EngineInterface): Promise<void> => {
   const since = await read($, askedAt)
   const seated = await read($, guests)
   const agents = await $.agent.list()
+  const listed = new Set(agents.map(({ id }) => id))
   const kept = new Set([
     ...seated.map(({ id }) => id),
     ...agents.filter(({ status }) => !isFinished(poseOf(undefined, status))).map(({ id }) => id),
   ])
   // Without what it did, a cat stands as its status tells. So one whose status does not
-  // say how it ended stays, and so do all of this message, for their steps and tokens.
+  // say how it ended stays, and so do those of this message, for their steps and tokens.
   desk.held.push(now =>
-    forget(now, (loop, { isAnswered, endedAt }) => !isAnswered || endedAt >= since || kept.has(loop)),
+    forget(
+      now,
+      // Those the engine has let go of are drawn nowhere, and only add to the team's
+      // tokens: of them the last to end are enough.
+      (loop, { isAnswered, endedAt }) =>
+        kept.has(loop) || (listed.has(loop) && (!isAnswered || endedAt >= since)),
+    ),
   )
 }
 
 export const register: Register = on => {
+  /** By loop: its latest turn. */
+  const turns = new Map<string, { id: string; isOver: boolean }>()
   /** Ends each Antigravity job under way. */
   const stops = new Set<() => void>()
   /** How often Antigravity was switched off: a job that is only being prepared has no stop yet. */
@@ -842,6 +1032,9 @@ export const register: Register = on => {
     texts: new Map(),
     until: 0,
     known: new Map(),
+    logs: new Set(),
+    from: 0,
+    asked: new Map(),
     followed: new Map(),
     own: new Set(),
     unnamed: 0,
@@ -850,38 +1043,18 @@ export const register: Register = on => {
   const called = new Set<string>()
 
   on('session.start', async ($, e, next) => {
-    const kept = [KEPT_LANGUAGE, KEPT_VIEW, KEPT_TEAM, KEPT_PAINTING, KEPT, KEPT_PICK] as const
-    const [tongue, viewed, isTeam, again, isOn, picked] = await Promise.all(
-      kept.map(key => $.store.get(key)),
-    )
-    const spoken = languageOf(tongue)
-    const words = WORDS[spoken]
+    await settleIn($)
+    const words = WORDS[await read($, language)]
     const past = await read($, guests)
     const now = await $.clock.now()
-    const paints = Number(again ?? 0)
-    await Promise.all([
-      update($, language, () => spoken),
-      update($, view, () => (viewed === 'cards' ? 'cards' : 'map')),
-      update($, isTeamMode, () => isTeam === true),
-      update($, isAntigravityOn, () => isOn !== false),
-      update($, pick, () => (typeof picked === 'string' ? picked : '')),
-      // A reload ends the processes of the copy before it.
-      update($, activities, all => endGuests(all, past, now)),
-      paints > now ? holdPainting($, paints, now) : update($, painting, () => null),
-    ])
+    const paints = Number((await $.store.get(KEPT_PAINTING)) ?? 0)
+    await (paints > now ? holdPainting($, paints, now) : update($, painting, () => null))
     // The panel comes first: what follows takes several times as long.
     void $.ui.open({ id: PANE, title: words.title })
     // Version 0.3 kept the switch in a pane of its own, which a reload leaves open.
     void $.ui.close({ id: 'antigravity-switch' })
     void catchUp($)
-    // Runs that commands began go on through a reload: take them up again.
-    const going = past.filter(one => one.run !== undefined && one.answer === undefined)
-
-    if (going.length > 0) {
-      lookout.known = (await locksOf($)) ?? new Map()
-      going.forEach(one => lookout.followed.set(one.run!, { length: 0, since: now }))
-      void lookOut($, lookout)
-    }
+    await takeUp($, lookout, past)
 
     await Promise.all([
       $.command.register({ name: 'gates-of-valhalla', description: words.command }),
@@ -910,6 +1083,26 @@ export const register: Register = on => {
         }),
       ),
     ])
+
+    return next(e)
+  })
+
+  // Another conversation takes this one's place, with no start to tell of it.
+  on('session.end', async ($, e, next) => {
+    if (e.reason === 'clear' || e.reason === 'resume') {
+      const staying = (await read($, guests)).filter(({ answer }) => answer === undefined)
+      const ids = new Set(staying.map(({ id }) => id))
+      called.clear()
+      await update($, guests, all => all.filter(({ id }) => ids.has(id)))
+      // An agent in the background works on, and its end is still to be noted.
+      await noteNow($, all =>
+        Object.fromEntries(
+          Object.entries(all).filter(
+            ([loop, { phase }]) => ids.has(loop) || (loop !== MAIN && phase === 'working'),
+          ),
+        ),
+      )
+    }
 
     return next(e)
   })
@@ -944,10 +1137,13 @@ export const register: Register = on => {
     const skills = loop === MAIN ? [...called] : []
 
     if (loop === MAIN) {
+      desk.counted = undefined
       await forgetOld($)
     }
 
-    await noteNow($, all => startTurn(all, loop, now, skills))
+    turns.set(loop, { id: e.turnId, isOver: false })
+    const since = await read($, askedAt)
+    await noteNow($, all => startTurn(all, loop, now, { skills, since }))
 
     if (loop === MAIN) {
       called.clear()
@@ -961,9 +1157,20 @@ export const register: Register = on => {
     const loop = e.agentId ?? MAIN
     const seated = await read($, guests)
     const now = await $.clock.now()
-    await noteNow($, all =>
-      endGuests(endTurn(all, loop, { isAnswered, now }), seated, now, loop),
-    )
+
+    const latest = turns.get(loop)
+
+    // The one before may be told over only after the next has begun, as at a `/clear`.
+    if (latest === undefined || (latest.id === e.turnId && !latest.isOver)) {
+      turns.set(loop, { id: e.turnId, isOver: true })
+      await noteNow($, all =>
+        endGuests(endTurn(all, loop, { isAnswered, now }), seated, now, loop),
+      )
+    }
+
+    if (loop === MAIN) {
+      await takeUp($, lookout, seated)
+    }
 
     if (loop === MAIN && now - asked.at > QUOTA_LASTS) {
       void catchUp($)
@@ -973,6 +1180,11 @@ export const register: Register = on => {
   })
 
   on('prompt.submit', async ($, e, next) => {
+    // The conversation may be another by now, and what was chosen gone with the last.
+    if (await settleIn($).catch(() => false)) {
+      void catchUp($)
+    }
+
     if (e.isMeta === true || NOT_THE_PERSON.has(e.origin.kind)) {
       return next(e)
     }
@@ -981,6 +1193,7 @@ export const register: Register = on => {
     if (e.origin.kind !== 'scheduled-trigger') {
       const now = await $.clock.now()
       await update($, askedAt, () => now)
+      await noteNow($, all => markAsked(all, desk.counted))
     }
 
     if (e.command !== undefined) {
@@ -1007,6 +1220,11 @@ export const register: Register = on => {
     const waiting = [...desk.held]
     const all = waiting.reduce((rest, change) => change(rest), await read($, activities))
     let spent = all[loop]?.spent ?? NOTHING
+
+    if (loop === MAIN) {
+      desk.counted = spent
+    }
+
     /** What the response came to so far, until the API tells at its end. */
     let guess = 0
     const count = (text: string) => {
@@ -1032,6 +1250,7 @@ export const register: Register = on => {
           spent = plus(spent, spentOf(chunk.usage))
           guess = 0
           desk.guesses.delete(loop)
+          desk.counted = loop === MAIN ? spent : desk.counted
           const soFar = spent
           void noteInTime($, all => spend(all, loop, soFar))
         }
@@ -1040,6 +1259,8 @@ export const register: Register = on => {
       }
     } finally {
       desk.guesses.delete(loop)
+      // What the log says holds from here, the guess at a request that broke off included.
+      desk.counted = loop === MAIN ? undefined : desk.counted
       desk.requests -= 1
 
       if (desk.requests === 0) {
@@ -1053,15 +1274,13 @@ export const register: Register = on => {
     const all = await read($, activities)
     const { name } = skillGear(e.skill)
 
+    // One a tool call loads, in whichever loop, is counted there.
+    if (isLoading(all, name)) {
+      return next(e)
+    }
+
     if (all[MAIN]?.phase === 'working') {
-      await noteNow($, was =>
-        // One a tool call loads, in whichever loop, is counted there.
-        Object.values(was).some(({ gears }) =>
-          gears.some(one => one.kind === 'skill' && one.name === name),
-        )
-          ? was
-          : addSkill(was, MAIN, name),
-      )
+      await noteNow($, was => addSkill(was, MAIN, name))
     } else {
       called.add(name)
     }
@@ -1095,12 +1314,7 @@ export const register: Register = on => {
       lookout.texts.set(id, { text: String(input.command ?? ''), until: Infinity })
 
       if (!lookout.isLooking) {
-        const locks = await locksOf($)
-
-        if (locks !== undefined && !lookout.isLooking) {
-          lookout.known = locks
-          void lookOut($, lookout)
-        }
+        await beginLooking($, lookout)
       }
     }
 
@@ -1171,13 +1385,17 @@ export const register: Register = on => {
 
     if (sealed === undefined) {
       return {
-        deny: 'This project could not be looked through for settings files, or holds more folders or settings than can be sealed against Antigravity one by one. Ask the person to open the part of it that the work is in.',
+        deny: 'This project could not be looked through for settings files, or holds more folders, settings files or links than can be sealed against Antigravity one by one. Ask the person to open the part of it that the work is in.',
       }
     }
 
     // Not by `read`, which may tell here what was before the press.
     if (switchOffs !== offsBefore) {
       return isOff
+    }
+
+    if (next.signal.aborted) {
+      return { deny: 'The person stopped it before it began.' }
     }
 
     const guest: Guest = {
@@ -1212,6 +1430,7 @@ export const register: Register = on => {
     })
     stops.add(stop)
     let isNamed = false
+    let conversation: string | undefined
     lookout.unnamed += 1
     const name = () => {
       lookout.unnamed -= isNamed ? 0 : 1
@@ -1223,6 +1442,7 @@ export const register: Register = on => {
 
       if (event?.kind === 'init') {
         lookout.own.add(event.conversation)
+        conversation = event.conversation
         name()
       } else if (event?.kind === 'result') {
         answer = event
@@ -1261,9 +1481,27 @@ export const register: Register = on => {
       }
     }
 
-    // Switched off while the cat was seated: agy is not even begun.
+    let isOver = false
+    // A reload of the mod leaves this job to the old copy, and the switch to the new one.
+    const heed = async (): Promise<void> => {
+      const session = await $.session.id()
+
+      while (!isOver) {
+        await $.clock.sleep(LOOK_EVERY)
+        const off = (await $.store.get(SWITCHED_OFF)) as
+          | { session?: unknown; at?: unknown }
+          | undefined
+
+        if (off?.session === session && Number(off.at) > guest.startTime) {
+          stop()
+        }
+      }
+    }
+    void heed().catch(() => {})
+
+    // Switched off or stopped while the cat was seated: agy is not even begun.
     const child =
-      switchOffs === offsBefore
+      switchOffs === offsBefore && !next.signal.aborted
         ? $.process.spawn({
             argv: commandFor(job, model, sealed),
             input: inputFor(job.promptFor(prompt)),
@@ -1275,7 +1513,9 @@ export const register: Register = on => {
         const piece = child ? await Promise.race([child.next(), stopped]) : 'stopped'
 
         if (piece === 'stopped') {
-          errors = 'the person switched it off while it worked'
+          errors = next.signal.aborted
+            ? 'the person stopped it'
+            : 'the person switched it off'
           break
         }
 
@@ -1302,21 +1542,28 @@ export const register: Register = on => {
     } catch (error) {
       errors += String(error)
     } finally {
+      isOver = true
       stops.delete(stop)
       name()
       // Leaving the stream is what kills agy, and it may be silent for long.
       void child?.return({ code: null, signal: null }).catch(() => {})
     }
 
+    if (conversation !== undefined) {
+      await letGo($, lookout, conversation, guest.startTime).catch(() => {})
+    }
+
     // Cut short, it may have written a file and never told of it.
     writes.forEach(path => files.add(path))
-    let images: string[] = []
+    const images: string[] = []
+    let lost = ''
 
     if (job.work === 'image' && answer?.conversation !== undefined) {
       try {
-        images = await bringPictures($, answer.conversation)
+        await bringPictures($, answer.conversation, images)
       } catch (error) {
-        errors += String(error)
+        lost = String(error)
+        errors += lost
       }
     }
 
@@ -1349,7 +1596,8 @@ export const register: Register = on => {
       await learnPainting($, outcome, now)
     }
 
-    // Those that were there have a rule against it; one it made anew has none.
+    // Those that were there have a rule against it, but for any in NOT_LOOKED_IN;
+    // one it made anew has none.
     const settings = [...files].filter(isSealed)
     const warning =
       settings.length === 0
@@ -1360,12 +1608,15 @@ export const register: Register = on => {
         ? ''
         : `\n\n[Files it wrote, to be read and checked: ${[...files].join(', ')}]${warning}`
 
+    const saved =
+      images.length === 0
+        ? ''
+        : `\n\n[Saved in the project: ${images.join(', ')}]${lost && `\n\n[Not all of its pictures could be saved: ${lost}]`}`
+
     if (!isSuccess) {
-      return { deny: `Antigravity gave no answer: ${outcome.text}${wrote}` }
+      return { deny: `Antigravity did not finish the job: ${outcome.text}${saved}${wrote}` }
     }
 
-    const saved =
-      images.length === 0 ? '' : `\n\n[Saved in the project: ${images.join(', ')}]`
     const note =
       refused.size === 0
         ? ''
@@ -1477,14 +1728,28 @@ export const register: Register = on => {
       }
 
       await $.store.set(KEPT, isOnNow)
+
+      if (!isOnNow) {
+        const off = { session: await $.session.id(), at: await $.clock.now() }
+        await $.store.set(SWITCHED_OFF, off)
+      }
+    }
+
+    /** A conversation may be gone, or stand in a pane of its own; the engine says which. */
+    const show = async (which: { agentId?: string }): Promise<void> => {
+      const { deny } = await $.ui.view(which)
+
+      if (deny !== undefined) {
+        await $.ui.toast(deny)
+      }
     }
 
     const actionOf = (member: Member): Card['action'] => {
-      if (member.hasTranscript) {
+      if (member.hasTranscript && member.id !== e.props.view.agentId) {
         return {
           key: `view-${member.id}`,
           label: words.viewTranscript,
-          onPress: () => $.ui.view({ agentId: member.id }),
+          onPress: () => show({ agentId: member.id }),
         }
       }
 
@@ -1496,11 +1761,11 @@ export const register: Register = on => {
         }
       }
 
-      return member.id === MAIN && isAway
+      return isAway && (member.id === MAIN || member.id === e.props.view.agentId)
         ? {
-            key: 'view-main',
+            key: member.id === MAIN ? 'view-main' : `leave-${member.id}`,
             label: words.backToChat,
-            onPress: () => $.ui.view({}),
+            onPress: () => show({}),
           }
         : undefined
     }
@@ -1534,9 +1799,22 @@ export const register: Register = on => {
           b.member.startTime - a.member.startTime,
       )
     const team = cards.filter(card => !isEarlier(card))
-    const costs = team
-      .filter(({ member }) => member.type !== ANTIGRAVITY)
-      .flatMap(({ activity, member }) => activity?.spent ?? member.spent ?? [])
+    const seated = new Set(members.map(({ id }) => id))
+    const costs = [
+      ...team
+        .filter(({ member }) => member.type !== ANTIGRAVITY)
+        .flatMap(card => spentBy(card) ?? []),
+      // The engine lets go of an agent some time after its end, and what it used stays used.
+      ...Object.entries(told).flatMap(([loop, one]) =>
+        one.phase === 'done' &&
+        one.endedAt >= since &&
+        loop !== MAIN &&
+        !loop.startsWith('agy-') &&
+        !seated.has(loop)
+          ? (one.spent ?? [])
+          : [],
+      ),
+    ]
     const lead = cardOf(leadIn(words))
 
     const office: Office = {
@@ -1544,6 +1822,9 @@ export const register: Register = on => {
       onLanguage: async one => {
         await update($, language, () => one)
         await $.store.set(KEPT_LANGUAGE, one)
+        await $.command
+          .register({ name: 'gates-of-valhalla', description: WORDS[one].command })
+          .catch(() => {})
       },
       lead:
         costs.length === 0

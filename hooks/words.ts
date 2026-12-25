@@ -80,8 +80,10 @@ export type Words = {
   teamModeOn: string
   teamModeOff: string
   off: string
+  on: string
   ready: string
   runningLow: string
+  nothingLeft: string
   jobsUnderWay: (jobs: number) => string
   model: string
   automatic: string
@@ -196,10 +198,12 @@ const th: Words = {
   turnTeamOn: 'เปิดโหมดทีม',
   turnTeamOff: 'ปิดโหมดทีม',
   teamModeOn: 'ซุสแจกงานให้ทีม · ใช้โควตามากขึ้น',
-  teamModeOff: 'ซุสทำงานเองตัวเดียว',
+  teamModeOff: 'ให้ซุสเลือกเอง',
   off: 'ปิดอยู่',
+  on: 'เปิดอยู่',
   ready: 'พร้อมรับงาน',
   runningLow: 'โควตาใกล้หมด',
+  nothingLeft: 'โควตาหมดแล้ว',
   jobsUnderWay: jobs => `กำลังทำงาน ${jobs} งาน`,
   model: 'โมเดล',
   automatic: 'อัตโนมัติ (ตามงาน)',
@@ -311,10 +315,12 @@ const en: Words = {
   turnTeamOn: 'Turn team mode on',
   turnTeamOff: 'Turn team mode off',
   teamModeOn: 'Zeus shares out the work · uses more quota',
-  teamModeOff: 'Zeus does the work alone',
+  teamModeOff: 'Up to Zeus',
   off: 'Off',
+  on: 'On',
   ready: 'Ready for work',
   runningLow: 'Quota running low',
+  nothingLeft: 'Quota used up',
   jobsUnderWay: jobs => `${plural(jobs, 'job')} under way`,
   model: 'Model',
   automatic: 'Automatic (by task)',
@@ -423,10 +429,12 @@ const ja: Words = {
   turnTeamOn: 'チームモードをオンにする',
   turnTeamOff: 'チームモードをオフにする',
   teamModeOn: 'ゼウスが仕事を分担 · 利用枠の消費増',
-  teamModeOff: 'ゼウスがひとりで作業',
+  teamModeOff: 'ゼウスにおまかせ',
   off: 'オフ',
+  on: 'オン',
   ready: '待機中',
   runningLow: '残りの利用枠わずか',
+  nothingLeft: '利用枠の上限に到達',
   jobsUnderWay: jobs => `${jobs} 件作業中`,
   model: 'モデル',
   automatic: '自動(作業に合わせる)',
@@ -441,7 +449,7 @@ const ja: Words = {
   lasted: (minutes, seconds) =>
     minutes === 0 ? `${seconds}秒` : `${minutes}分${seconds}秒`,
   tokens: count => `${count} トークン`,
-  tokenUnit: 'tokens',
+  tokenUnit: 'トークン',
   used: count => `今回 ${count} トークン使用`,
   split: (read, written, reread) =>
     `読込 ${read} · 出力 ${written} · 再読 ${reread}`,
@@ -535,10 +543,12 @@ const zh: Words = {
   turnTeamOn: '开启团队模式',
   turnTeamOff: '关闭团队模式',
   teamModeOn: '宙斯分派工作 · 消耗更多额度',
-  teamModeOff: '宙斯独自工作',
+  teamModeOff: '由宙斯决定',
   off: '已关闭',
+  on: '已开启',
   ready: '随时可用',
   runningLow: '额度即将用完',
+  nothingLeft: '额度已用完',
   jobsUnderWay: jobs => `正在处理 ${jobs} 个任务`,
   model: '模型',
   automatic: '自动（按任务）',
@@ -647,10 +657,12 @@ const ko: Words = {
   turnTeamOn: '팀 모드 켜기',
   turnTeamOff: '팀 모드 끄기',
   teamModeOn: '일을 나눠 맡김 · 한도 더 사용',
-  teamModeOff: '제우스 혼자 작업',
+  teamModeOff: '제우스가 결정',
   off: '꺼짐',
+  on: '켜짐',
   ready: '작업 준비 완료',
   runningLow: '할당량이 얼마 남지 않음',
+  nothingLeft: '할당량 소진됨',
   jobsUnderWay: jobs => `${jobs}건 작업 중`,
   model: '모델',
   automatic: '자동(작업에 맞춤)',

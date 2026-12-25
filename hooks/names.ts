@@ -8,7 +8,7 @@ type Call = { called: RegExp; meaning: string }
 // stand alone. A Korean particle follows its word: `토르에게` calls on Thor, `토르소` is a torso.
 const CALLS: Record<Trade, Call> = {
   lead: {
-    called: /\bzeus\b|ซุส|ซีอุส|ゼウス|宙斯|제우스/i,
+    called: /\bzeus\b|(?<!เปกา)ซุส|(?<!เพอร์|โอดิส)ซีอุส|ゼウス|宙斯(?!盾)|제우스/i,
     meaning: 'Zeus is you, Claude, the lead of the team: do the work yourself',
   },
   Explore: {
@@ -16,20 +16,20 @@ const CALLS: Record<Trade, Call> = {
     meaning: 'Hermes finds files and reads code: the Agent tool with subagent_type "Explore"',
   },
   Plan: {
-    called: /\bminerva\b|มิเนอร์ว[า่้]+|ミネルヴァ|ミネルバ|密涅瓦|미네르바/i,
+    called: /\bminerva\b|มิเนอ(?:ร์)?ว[า่้]+|ミネルヴァ|ミネルバ|密涅瓦|미네르바/i,
     meaning: 'Minerva plans: the Agent tool with subagent_type "Plan"',
   },
   'general-purpose': {
-    called: /\bthor\b|ธอร์|(?<![ァ-ー])トール(?![ァ-ー])|托尔|索尔|(?<![가-힣])토르(?!소|티)/i,
+    called: /\bthor\b|ธอร์|(?<![ァ-ヺー])トール(?![ァ-ヺー])|托尔(?!斯泰)|索尔(?!仁)|(?<![가-힣])토르(?!소|티|크)/i,
     meaning: 'Thor takes on any task: the Agent tool with subagent_type "general-purpose"',
   },
   Antigravity: {
-    called: /\bapollo\b|อะ?พอ?ลโล่?|アポロ|阿波罗|아폴로/i,
+    called: /\bapollo\b|อะ?พอ?ลโล่?|アポロ(?!ジー|ギー)|阿波罗|아폴로/i,
     meaning:
       'Apollo is Google Antigravity: the tool mcp__gates-of-valhalla__ask_antigravity, or antigravity_image for a picture and antigravity_edit for changes to files',
   },
   subagent: {
-    called: /\bvulcan\b|วัลแคน|วัลคัน|ウルカヌス|バルカン|伏尔甘|불카누스/i,
+    called: /\bvulcan\b|วัลแคน|วัลคัน|ウルカヌス|バルカン(?!半島|諸国)|伏尔甘|불카누스/i,
     meaning:
       'Vulcan does special jobs: the Agent tool with whichever other subagent_type fits the job best',
   },

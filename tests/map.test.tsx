@@ -565,6 +565,7 @@ test('the lead at work is counted, and a spacious panel lets a thought take two 
 test('both switches answer in the narrow heading and in the spacious one', async ($, on) => {
   mock.clock(on)
   const kept: unknown[] = []
+  on('session.id', () => ({ value: 's1' }))
   on('store.set', (_, e) => {
     kept.push(e.key)
 
@@ -577,7 +578,59 @@ test('both switches answer in the narrow heading and in the spacious one', async
     kept.length = 0
     await ui.press({ key: 'switch' })
     await ui.press({ key: 'team-mode' })
-    expect(kept).toHaveLength(2)
+    expect(new Set(kept)).toEqual(new Set(['isAntigravityOn', 'isTeamMode', ...(kept.includes('switchedOff') ? ['switchedOff'] : [])]))
     await ui.unmount()
   }
+})
+
+test('those an island has no seat for are shown one after the other', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  const kinds = ['Explore', 'Plan', 'general-purpose', 'code-reviewer']
+  const agents = kinds.map((type, at) => ({ ...SCOUT, id: `k${at}`, type, description: `job of ${type}`, label: type, startTime: at + 1 }))
+  on('agent.list', () => ({ value: agents }))
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  on('tool.call', async () => {
+    await held
+
+    return { result: {} }
+  })
+  const calls: Promise<unknown>[] = []
+
+  for (const { id } of agents) {
+    await $.turn.start({ text: 'go', turnId: id, agentId: id } as never)
+    calls.push($.tool.call({ tool: 'Read', file_path: 'a', tool_use_id: id, agentId: id } as never))
+  }
+
+  // The widest first, which leave no card open. Narrow, the island has its own plaque for it or tells it on its sign.
+  // Until all steps are noted.
+  await clock.advance(2000)
+  const counts: number[] = []
+
+  for (const bodyColumns of [92, 68, 47, 24]) {
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns } })
+    const more = ((await ui.findAll({ type: 'Button' })) as unknown as { key: string; props: { label: string } }[]).filter(({ props }) => /^และอีก \d ตัว$/.test(props.label))
+    expect(more).toHaveLength(1)
+    const count = Number(/\d/.exec(more[0]!.props.label)![0])
+    const seen = new Set<string>()
+
+    for (let turn = 0; turn < count; turn += 1) {
+      await ui.press({ key: more[0]!.key })
+      const texts = (await ui.findAll({ type: 'Text' })) as unknown as { text: string }[]
+      texts.filter(({ text }) => text.startsWith('job of ')).forEach(({ text }) => seen.add(text))
+    }
+
+    expect(seen.size).toBe(count)
+    // Round again: with a single one that puts its card away, as its own button would.
+    await ui.press({ key: more[0]!.key })
+    expect((await ui.find({ type: 'Text', text: /^job of / })) !== undefined).toBe(count > 1)
+    counts.push(count)
+    await ui.unmount()
+  }
+
+  expect(new Set(counts).size).toBe(2)
+  release()
+  await Promise.all(calls)
 })

@@ -21,6 +21,7 @@ const hear = (on: On, kept: Record<string, unknown> = {}) => {
   mock.clock(on)
   mock.store(on, kept)
   on('agent.list', () => ({ value: [] }))
+  on('session.id', () => ({ value: 's1' }))
   on('prompt.submit', (_, e) => {
     heard.push((e.context ?? []).join('\n\n'))
 
@@ -39,7 +40,7 @@ test('only while team mode is on does a message ask Claude to share its work out
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile'] as const) {
     heard.length = 0
     const ui = await $.ui.mount({ ...PANE, surface })
-    expect(await ui.find({ type: 'Text', text: /^ซุสทำงานเองตัวเดียว$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^ให้ซุสเลือกเอง$/ })).toBeDefined()
     await $.prompt.submit(typed('fix it'))
 
     await ui.press({ key: 'team-mode' })

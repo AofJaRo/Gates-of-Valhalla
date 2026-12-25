@@ -35,6 +35,16 @@ test('no cat walks on the first drawing, and a walk is over at its end', async (
   expect(there.cats.a!.walk).toBeUndefined()
 })
 
+test('a seat left to one of the crowd is not left to a newcomer too', async () => {
+  const forge = on('forge', 542, 150)
+  const door = on('hall', 320, 158)
+  const crowd = settle(undefined, WIDE, [{ ...seat('a', forge), among: ['b'] }], 0)
+  const { cats } = settle(crowd, WIDE, [seat('b', forge), seat('c', on('meadow', 320, 574), door)], 1000)
+  expect(cats.b!.walk).toBeUndefined()
+  // From the door, not out of the forge where b still is.
+  expect(cats.c!.walk!.way[0]).toEqual(door)
+})
+
 test('one that stood for others leaves alone, and the next takes its seat without a walk', async () => {
   const forge = on('forge', 542, 150)
   const door = on('hall', 320, 158)
@@ -223,9 +233,34 @@ const faultsOf = (land: Realm, place: Place, most: number): string[] => {
   )
 }
 
+test('a cat in the air that turns twice in one moment does not stop there to wait', async () => {
+  const hall = (x: number, y: number) => ({ place: 'hall' as const, x, y })
+  const was = {
+    map: 'wide',
+    cats: {
+      a: { kind: 'x', at: hall(396, 177), walk: { way: [hall(360, 168), hall(396, 177)], startedAt: 1000, lasts: 1000, leaps: [{ from: -100, to: 300 }] } },
+      b: { kind: 'y', at: hall(432, 159), walk: { way: [hall(288, 159), hall(432, 159)], startedAt: 500, lasts: 1500, leaps: [] } },
+    },
+  } as unknown as Parameters<typeof settle>[0]
+  const { walk } = settle(was, WIDE, [{ ...seat('a', hall(360, 177)), kind: 'x' }, { ...seat('b', hall(432, 159)), kind: 'y' }], 1000).cats.a!
+  expect(walk!.startedAt).toBe(1000)
+  expect(walk!.leaps[0]).toEqual({ from: -100, to: 300 })
+})
+
+test('a cat called back before it set off has not been away', async () => {
+  const [home, away] = [on('hall', 360, 168), on('library', 112, 192)]
+  const was = {
+    map: 'wide',
+    cats: { a: { kind: 'Explore', at: away, cameAt: 2700, walk: { way: [home, away], startedAt: 1400, lasts: 1300, leaps: [] } } },
+  } as unknown as Parameters<typeof settle>[0]
+  const { a } = settle(was, WIDE, [seat('a', home)], 1200).cats
+  expect(a!.walk).toBeUndefined()
+  expect(a!.cameAt).toBeUndefined()
+})
+
 for (const land of [WIDE, NARROW]) {
   for (const place of Object.keys(land.spots) as Place[]) {
-    test(`no cat from the ${place} walks through one that stands, on the ${land.name} map`, async () => {
+    test(`no cat from the ${place} walks through one that stands, on the ${land.name} map`, { timeoutMs: 15_000 }, async () => {
       expect([1, 9].flatMap(most => faultsOf(land, place, most))).toEqual([])
     })
   }

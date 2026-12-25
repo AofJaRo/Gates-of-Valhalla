@@ -1,5 +1,5 @@
 import type { Activity } from '../types'
-import { type Pose, isFinished, poseOfStep } from './office'
+import { type Pose, poseOfStep } from './office'
 
 /** Where a cat goes for a kind of work. */
 export type Place = 'hall' | 'library' | 'forge' | 'arena' | 'harbour' | 'meadow'

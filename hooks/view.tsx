@@ -20,6 +20,7 @@ import { type Effect, SIGHTS, effectOf } from './effect'
 import { FEET, FIGURE, figureOf, walkerOf } from './figure'
 import { type Place, type Realm, gather, isBeside, lineUp, mapFor, placeOf, seatsOf, thoughtsOf } from './map'
 import {
+  NOTHING,
   type Pose,
   gearInHand,
   isFinished,
@@ -31,6 +32,7 @@ import {
 } from './office'
 import { widthOf } from './lettering'
 import {
+  PLATE,
   type Trim,
   earsOf,
   meterOf,
@@ -149,6 +151,8 @@ const MAX_GEARS = 6
 // See-through, so that each sits well on a light page and on a dark one. The
 // app's theme names (`surface-1`, `border`) are not colors a drawn Box knows.
 const LINE = '#8A94B359'
+/** How far above its place on the map a sign's picture begins. */
+const SIGN_LOW = 8
 const PANEL = '#8A94B312'
 const TRAY = '#8A94B31A'
 
@@ -220,11 +224,18 @@ const tallyOf = (activity: Activity, words: Words): string =>
     .map(([kind, count]) => `${words.poses[kind as Pose].noun} ${count}`)
     .join(' · ')
 
+/**
+ * What a cat used since the person's latest message. The engine's own count goes
+ * on from one message to the next, so it serves only where no turn was noted.
+ */
+export const spentBy = ({ member, activity }: Pick<Card, 'member' | 'activity'>) =>
+  activity && !activity.isLoose ? activity.spent : member.spent
+
 const costOf = ({
   member,
   activity,
 }: Pick<Card, 'member' | 'activity'>, words: Words): string => {
-  const spent = activity?.spent ?? member.spent
+  const spent = spentBy({ member, activity })
 
   return [
     activity?.phase === 'done' && lasted(activity.endedAt - activity.startedAt, words),
@@ -258,7 +269,7 @@ const resetOf = (at: number, now: number, words: Words): string => {
 }
 
 /** What the switch's row says of Antigravity, in a few words. */
-const stateOf = ({ antigravity }: Office, words: Words): string => {
+export const stateOf = ({ antigravity }: Office, words: Words): string => {
   const { isOn, jobs, quota } = antigravity
 
   if (!isOn) {
@@ -269,22 +280,35 @@ const stateOf = ({ antigravity }: Office, words: Words): string => {
     return words.jobsUnderWay(jobs)
   }
 
-  const isLow = quota && Math.min(quota.fiveHour, quota.weekly) <= 0.1
+  // Until agy has told anything it may not be there, or not signed in.
+  if (!quota) {
+    return words.on
+  }
 
-  return isLow ? words.runningLow : words.ready
+  const left = Math.min(quota.fiveHour, quota.weekly)
+
+  if (percent(left) === 0) {
+    return words.nothingLeft
+  }
+
+  return left <= 0.1 ? words.runningLow : words.ready
 }
 
 const fileUrl = (path: string): string =>
   `file:///${encodeURI(path.replaceAll('\\', '/').replace(/^\//, ''))
+    .replaceAll('&', '%26')
     .replaceAll('?', '%3F')
     .replaceAll('#', '%23')
     .replaceAll('(', '%28')
     .replaceAll(')', '%29')}`
 
+/** Words as they are, with no sign in them read as Markdown: `__init__.py` is no bold `init`. */
+const plainly = (text: string): string => text.replace(/[\\`*_~[\]<>&|$]/g, '\\$&')
+
 const nameOf = (path: string): string => path.split(/[\\/]/).at(-1) ?? path
 
 const linksOf = (paths: string[]): string =>
-  paths.map(path => `- [${nameOf(path)}](${fileUrl(path)})`).join('\n')
+  paths.map(path => `- [${plainly(nameOf(path))}](${fileUrl(path)})`).join('\n')
 
 export const drawAnswer = (
   { Box, Text, Button, Markdown }: Ui,
@@ -513,7 +537,7 @@ export const drawOffice = (
       />
     )
 
-  /** What the turn has used so far, its digits rolling up as it works. */
+  /** What a cat has used so far, its digits rolling up as it works. */
   const counter = (spent: Spent, countedFrom = 0) => {
     const total = totalOf(spent)
     const { source, width } = meterOf(countedFrom, total)
@@ -536,7 +560,7 @@ export const drawOffice = (
 
   /** What a finished round came to. */
   const bill = ({ member, activity, teamSpent }: Card) => {
-    const spent = activity?.spent ?? member.spent
+    const spent = spentBy({ member, activity })
 
     return (
       <Box flexDirection="column">
@@ -570,10 +594,11 @@ export const drawOffice = (
     const { member, activity, pose, isUnfolded, onFold, action } = card
     const { coat } = catOf(member.type)
     const tone = ALARMS[pose] ?? coat
-    const gear = gearInHand(activity)
     const isWorking = isBusy(card)
+    const gear = isWorking ? gearInHand(activity) : undefined
     const steps = activity?.steps ?? []
     const total = Object.values(activity?.counts ?? {}).reduce((a, b) => a + b, 0)
+    const spent = spentBy(card)
     const shown = isWorking
       ? steps.slice(-MAX_LIVE_STEPS)
       : isUnfolded
@@ -628,9 +653,7 @@ export const drawOffice = (
               >
                 {gear?.kind === 'mcp' ? words.using(gear.name) : words.poses[pose].doing}
               </Text>
-              {isWorking &&
-                activity?.spent &&
-                counter(activity.spent, activity.countedFrom)}
+              {isWorking && spent && counter(spent, activity?.countedFrom)}
             </Box>
           </Box>
 
@@ -852,10 +875,9 @@ export const drawOffice = (
       const tone = ALARMS[pose] ?? catOf(member.type).coat
       const name = godOf(member.type)
       const doing = `${name}${times(cards.length)} ${words.poses[pose].doing}`
-      const paid = cards.reduce(
-        (sum, one) => sum + (isBusy(one) && one.activity?.spent ? totalOf(one.activity.spent) : 0),
-        0,
-      )
+      const paid = cards
+        .filter(isBusy)
+        .reduce((sum, one) => sum + totalOf(spentBy(one) ?? NOTHING), 0)
 
       return (
         <Button
@@ -871,7 +893,7 @@ export const drawOffice = (
                 pose,
                 tone,
                 cards.some(one => one.member.id === map.chosen),
-                gearInHand(activity),
+                isBusy({ pose }) ? gearInHand(activity) : undefined,
                 cards.length,
               ),
               doing,
@@ -928,14 +950,38 @@ export const drawOffice = (
       const calls = ({ card }: (typeof cats)[number]) => card !== undefined && needsLook(card.pose)
       const inOrder = lineUp(spot, cats.filter(calls), cats.filter(one => !calls(one)))
 
+      const seated = seats.map((at, one) => ({ ...inOrder[one]!, at, room: roomAt(one) }))
+      // Below the plaque and the purse of the cats in front.
+      const below = place !== 'meadow' ? 42 : land.name === 'wide' ? 28 : 24
+      const moreAt = Math.max(...seats.map(({ y }) => y)) * scale + below
+
       return {
         place,
-        left:
-          cats.reduce((sum, { cards }) => sum + Math.max(1, cards.length), 0) -
-          inOrder.reduce((sum, { cards }) => sum + Math.max(1, cards.length), 0),
-        seated: seats.map((at, one) => ({ ...inOrder[one]!, at, room: roomAt(one) })),
+        /** Those with no seat; only cats at work are ever too many. */
+        left: cats.filter(one => !inOrder.includes(one)).flatMap(({ cards }) => cards),
+        /** Where that is told; on the sign itself where it would lie over it. */
+        moreAt: moreAt + PLATE > spot.sign * scale - SIGN_LOW ? undefined : moreAt,
+        seated,
       }
     })
+
+    /** Tells of those with no seat, and shows the card of one after the other. */
+    const more = (left: Card[], child: RenderElement | undefined) => {
+      const at = left.findIndex(({ member }) => member.id === map.chosen)
+
+      return (
+        <Button
+          key={`more-${left[0]!.member.id}`}
+          plain
+          label={words.andMore(left.length)}
+          onPress={() =>
+            left.length > 1 ? map.onTurn(left[(at + 1) % left.length]!.member.id) : press(left)
+          }
+        >
+          {child}
+        </Button>
+      )
+    }
 
     const [door] = seatsOf(land.spots.hall, 1)
     const standers = map.onSeat(
@@ -996,7 +1042,9 @@ export const drawOffice = (
       }
 
       const name = `${godOf(type)}${times(cards.length)}`
-      const mark = `${key} ${name} ${scale}`
+      const errand = card && thoughtOf(card, words)?.title
+      // New words have it drawn anew, which may make it stumble: only a call is worth that.
+      const mark = `${key} ${name} ${scale} ${card && needsLook(card.pose) ? errand : ''}`
       const before = underWay.get(walk)
       const drawn =
         before?.mark === mark
@@ -1010,7 +1058,7 @@ export const drawOffice = (
                 size,
                 now - walk.startedAt,
                 width,
-                card && thoughtOf(card, words)?.title,
+                errand,
               ),
             }
       underWay.set(walk, drawn)
@@ -1053,20 +1101,23 @@ export const drawOffice = (
         <Box flexShrink={0} position="relative" alignItems="flex-start" minHeight={rowsOf(height)}>
           {sheet?.picture}
           {lower.map(({ top, picture }) => hang(`land-${top}`, 0.5, top, picture))}
-          {places.map(place => {
+          {standing.map(({ place, left, moreAt }) => {
             const { x, sign, board } = land.spots[place]
+            const isMore = left.length > 0 && moreAt === undefined
             const work = WORK_OF[place]
-            const says =
-              land.name === 'wide' && scale >= ROOMY && work
+            const says = isMore
+              ? `${words.places[place]} +${left.length}`
+              : land.name === 'wide' && scale >= ROOMY && work
                 ? `${words.places[place]} · ${words.poses[work].noun}`
                 : words.places[place]
+            const written = trim(signOf(says, Math.round(board * scale - 10), lit.has(place)), says)
 
             return hang(
               `sign-${place}`,
               x / land.width,
               // A little low on the board, which is painted on the rock: paws hold its edge.
-              sign * scale - 8,
-              trim(signOf(says, Math.round(board * scale - 10), lit.has(place)), says),
+              sign * scale - SIGN_LOW,
+              isMore ? more(left, written) : written,
             )
           })}
           {standing.flatMap(({ place, seated }) => {
@@ -1156,7 +1207,7 @@ export const drawOffice = (
               ]
             })
           })}
-          {standing.flatMap(({ place, left, seated }) => [
+          {standing.flatMap(({ place, left, moreAt, seated }) => [
             ...seated
               .filter(({ key }) => standers[key]?.walk === undefined)
               // Those in front hide a little of those behind.
@@ -1169,12 +1220,13 @@ export const drawOffice = (
                   drawn(room),
                 ),
               ),
-            left > 0 &&
+            left.length > 0 &&
+              moreAt !== undefined &&
               hang(
                 `more-${place}`,
                 land.spots[place].x / land.width,
-                Math.max(...seated.map(({ at }) => at.y)) * scale + (place !== 'meadow' ? 42 : land.name === 'wide' ? 28 : 24),
-                plate(words.andMore(left), LINE),
+                moreAt,
+                more(left, plate(words.andMore(left.length), LINE)),
               ),
           ])}
         </Box>
@@ -1258,9 +1310,10 @@ export const drawOffice = (
   const counted = isMap ? everyone : team
   const calling = counted.filter(({ pose }) => needsLook(pose)).length
   const busy = counted.filter(card => isBusy(card) && !needsLook(card.pose)).length
+  const asleep = resting.length + counted.filter(({ pose }) => pose === 'idle').length
   const headcount = [
     busy > 0 && words.atWork(busy),
-    resting.length > 0 && words.asleep(resting.length),
+    asleep > 0 && words.asleep(asleep),
   ]
     .filter(Boolean)
     .join(' · ')
@@ -1471,6 +1524,11 @@ export const drawOffice = (
         />
       </Box>
       {earlier.isOpen && earlier.cards.slice(0, MAX_CARDS).map(cardOf)}
+      {earlier.isOpen && earlier.cards.length > MAX_CARDS && (
+        <Text size="caption" dimColor>
+          {words.andMore(earlier.cards.length - MAX_CARDS)}
+        </Text>
+      )}
     </Box>
   )
 }

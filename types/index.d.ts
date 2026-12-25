@@ -10,7 +10,7 @@ export type Step = {
   state: 'running' | 'ok' | 'failed'
 }
 
-/** The tokens of a turn, told apart as they are paid for. */
+/** Tokens, told apart as they are paid for. */
 export type Spent = {
   /** Read for the first time, or put in the cache for the next request. */
   read: number
@@ -28,8 +28,16 @@ export type Log = {
   counts: Record<string, number>
   /** The gear of the turn, in the order it was first taken up. */
   gears: (Gear & { count: number })[]
-  /** Absent until the first of its requests tells. */
+  /**
+   * By all its turns since the person's latest message, one under way at that
+   * moment counted whole, the lead's only until its next begins; absent until
+   * the first of their requests tells.
+   */
   spent?: Spent
+  /** So much of it by the time the person wrote again while the turn worked. */
+  before?: Spent
+  /** Begun by a tool with no turn under way, so that no end will be told. */
+  isLoose?: true
   /** What the counter stood at before, for its digits to roll on from. */
   countedFrom?: number
 }
@@ -123,7 +131,7 @@ declare module 'claude-code' {
       view: View
       /** The cat whose card lies under the map; empty for none. */
       chosen: string
-      /** How many walks over the map have come to their end. */
+      /** How many drawings were asked for to show cats at the end of their walks. */
       arrivals: number
       /** The guest whose answer fills the panel; empty for the office itself. */
       reading: string

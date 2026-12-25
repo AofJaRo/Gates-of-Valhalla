@@ -53,7 +53,7 @@ Each god has a weapon: Zeus a thunderbolt, Hermes a caduceus, Minerva a spear an
 
 While a cat works, light of its own kind plays behind it and the island it is on lights up. When it is back on the meadow its weapon flares and petals fall, or a little rain if its work failed. The trees there shed petals while any cat is at work. If your system asks for reduced motion, the lights stand still and the short ones are left out.
 
-You can use these names in the chat. When you write "Have Hermes look for it", the plugin adds a short note to your message that tells Claude which agent you mean. Any message with one of the names gets it; the note tells Claude to pass over it where you mean something else.
+You can use these names in the chat. When you write "Have Hermes look for it", the plugin adds a short note to your message that tells Claude which agent you mean. Any message with one of the names gets it, except a slash command; the note tells Claude to pass over it where you mean something else.
 
 ## What the panel shows
 
@@ -71,7 +71,7 @@ You can use these names in the chat. When you write "Have Hermes look for it", t
 Between two steps a cat thinks where it last worked. On its way it goes around the other cats, or jumps over them. When several set off together, some wait a moment for the others to go first.
 
 - **Thought bubble:** the kind of work and the step a cat is on.
-- **Coin:** the tokens it has read and written this turn, shown while it works. What it reads again from the cache is not counted.
+- **Coin:** the tokens it has read and written since your latest message (a turn that was under way when you wrote counts whole; Claude's own only until its next one begins), shown while it works. What it reads again from the cache is not counted.
 - **Click a cat:** opens its card, with its latest steps and the name Claude gave the agent, if any. Click again to close it. A sleeping cat with no work has no card, except Zeus, who always has one.
 - **×n badge:** when an island is full, several cats of one god stand as one. Click it to go through their jobs one at a time.
 
@@ -110,8 +110,8 @@ None of the three may run commands or call MCP servers.
 `antigravity_edit` has limits you should know of:
 
 - For safety it may not change the settings files listed above. The plugin looks for them before each job. It does not look inside `node_modules`, `.venv` or `__pycache__`, and cannot block a settings file that is new in a subfolder. If Antigravity writes one of those, Claude gets a warning afterwards.
-- It may not write through links (symbolic links, or junctions on Windows), as they may lead out of the project.
-- It refuses to run in your home folder or above it, inside a settings folder such as `.claude`, and in projects with more than 5,000 folders.
+- It may not write through links (symbolic links, or junctions on Windows), as they may lead out of the project. The three folders above are not searched for links either.
+- It refuses to run in your home folder or above it, at the root of a drive, inside a settings folder such as `.claude`, and in projects with more than 5,000 folders, or with more settings files and links than it can block one by one.
 
 Below the switch are the remaining Gemini limits and the time each one resets. If you pick a model that is not Gemini, they are the limits of those models instead. They cover text models only. Pictures have a limit of their own that `agy` does not report, so the panel learns of it only when a picture is refused.
 
@@ -119,16 +119,16 @@ The figures can be ten minutes old, or older in a chat where nothing happens, an
 
 The model menu chooses the model for questions and edits. On **Automatic (by task)**, each kind of work uses its own default. A model picked there is used even when you name another in the chat.
 
-Runs of `agy` started from a command or a script get a cat too. On Windows the panel knows when such a run ends. On macOS and Linux it counts a run as over once it has been silent for 20 seconds after its answer, or for 10 minutes if it is still at a step or has said nothing.
+Runs of `agy` that Claude starts from a command or a script get a cat too. `agy` does not say which chat started it, so when two chats start it at the same time, each may show the other's runs. On Windows the panel knows when such a run ends. On macOS and Linux it counts a run as over once it has been silent for 20 seconds after its answer, or for 10 minutes if it is still at a step or has said nothing.
 
 ## Privacy
 
-- The panel itself sends nothing anywhere. What it keeps stays on your computer: your language, view, switches and chosen model, and the last limits and model list from `agy`, with the time pictures can be made again.
+- The panel itself sends nothing anywhere. What it keeps stays on your computer: your language, view, switches and chosen model, and the last limits and model list from `agy`, with the time pictures can be made again. It also keeps which chat last switched Antigravity off, and when.
 - Each Antigravity job sends Google the task Claude wrote for it, which may quote your chat or files, and whatever Antigravity reads in the project. **The plugin does not hold back files with secrets, such as `.env`.** If a project has any, turn the switch off before you work in it. All of it counts against your Antigravity quota.
 - Turning the Antigravity switch off stops the three tools and any job they have under way. It does not stop `agy` itself: a command or script that starts `agy` still runs and still sends what it reads to Google.
 - While the switch is on, the panel runs `agy usage` and `agy models` to show your limits and models, also when a session starts and before any job. `agy` may contact Google for them. While the switch is off, the panel runs neither.
 - To show runs started from commands, it reads the files `agy` keeps in `~/.gemini/antigravity-cli`, your prompts and its answers among them, also while the switch is off. They stay on your computer.
-- Pictures are copied into your project. The originals stay in that folder of `agy`'s.
+- Pictures made with `antigravity_image` are copied into your project. The originals stay in that folder of `agy`'s, and so do pictures from runs started by a command.
 
 ## Development
 

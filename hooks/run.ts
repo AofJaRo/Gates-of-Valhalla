@@ -65,9 +65,16 @@ export const runOf = (transcript: string): Run => {
     spent: NOTHING,
   }
   /** What each call not yet answered for is shown as; answers come in order. */
-  const open: { step?: Step; file?: string }[] = []
-  let painting: Step | undefined
-  let hasPainter = false
+  const open: { step?: Step; file?: string; launch?: Step }[] = []
+  const isPainter = (call: unknown): boolean => {
+    const { name, args } = fieldsOf(call)
+
+    return name === 'invoke_subagent' && isPainting(name, fieldsOf(args), false)
+  }
+  // One called in by an earlier run may be written to again.
+  let hasPainter = rows
+    .slice(0, Math.max(from, 0))
+    .some(row => listOf(row.tool_calls).some(isPainter))
 
   for (const row of rows.slice(Math.max(from, 0))) {
     const content = typeof row.content === 'string' ? row.content : ''
@@ -91,14 +98,14 @@ export const runOf = (transcript: string): Run => {
         if (isPainting(name, args, hasPainter)) {
           run.work = 'image'
           hasPainter ||= name === 'invoke_subagent'
-          painting = {
+          const painting: Step = {
             id,
             tool: 'generate_image',
             detail: String(args.ImageName ?? args.Role ?? '↻'),
             state: 'running',
           }
           run.steps.push(painting)
-          open.push(name === 'generate_image' ? { step: painting } : {})
+          open.push(name === 'generate_image' ? { step: painting } : { launch: painting })
 
           return
         }
@@ -126,19 +133,30 @@ export const runOf = (transcript: string): Run => {
         })
       })
     } else if (row.type === 'GENERIC') {
-      const { step, file } = open.shift() ?? {}
+      const { step, file, launch } = open.shift() ?? {}
       const isOk = row.status !== 'ERROR' && row.status !== 'CANCELED'
 
       if (step !== undefined) {
         step.state = isOk ? 'ok' : 'failed'
       }
 
+      // Sent off well, the painter tells later how it went.
+      if (launch !== undefined && !isOk) {
+        launch.state = 'failed'
+      }
+
       if (isOk && file && !run.files.includes(file)) {
         run.files.push(file)
       }
-    } else if (row.type === 'SYSTEM_MESSAGE' && painting?.state === 'running') {
-      // The painter reports back, or an alarm agy set itself goes off.
-      painting.state = /failed to generate/i.test(content) ? 'failed' : 'ok'
+    } else if (row.type === 'SYSTEM_MESSAGE') {
+      // A painter reports back, or an alarm agy set itself goes off.
+      const painting = run.steps.find(
+        ({ tool, state }) => tool === 'generate_image' && state === 'running',
+      )
+
+      if (painting !== undefined) {
+        painting.state = /failed to generate/i.test(content) ? 'failed' : 'ok'
+      }
     }
   }
 
@@ -187,22 +205,25 @@ const plain = (text: string, home = ''): string =>
     .replaceAll('\\ ', ' ')
     .replaceAll('\\', '/')
     .replace(HOME, () => home.replaceAll('\\', '/'))
-    .replace(/(?<![\w:.])\/([a-z])\//gi, '$1:/')
+    .replace(/(?<=^|[\s"'`=(;,|&<>])\/([a-z])\//gi, '$1:/')
     .replace(/\/+/g, '/')
     .toLowerCase()
 
 const isNamedIn = (text: string, path: string): boolean =>
   text.split(path).slice(1).some(after => !/^[\p{L}\p{M}\p{N}_.-]/u.test(after))
 
-/** The folder a run works in, by agy's own log; undefined where that does not say. */
-export const folderOf = (log: string, conversation: string): string | undefined => {
-  const folders = new Set(
-    [...log.matchAll(/workspaceDirs=\[(.*?)\] appDataDir/g)].map(([, one]) => one),
-  )
-
-  // Runs begun in the same second share a log, and then it may be either's.
-  return log.includes(conversation) && folders.size === 1 ? [...folders][0] : undefined
-}
+/**
+ * The folders a run may work in, by agy's own log: none where that does not say,
+ * several where runs begun in the same second share it.
+ */
+export const foldersOf = (log: string, conversation: string): string[] =>
+  log.includes(conversation)
+    ? [
+        ...new Set(
+          [...log.matchAll(/workspaceDirs=\[(.+?)\] appDataDir/g)].map(([, one]) => one!),
+        ),
+      ]
+    : []
 
 /** Parts of a path that many projects share, such as `C:/Users/me/Documents`. */
 const COMMON = 4
@@ -216,12 +237,14 @@ export const isBegunHere = (
   folder: string,
   { cwd, home, commands }: { cwd: string; home: string; commands: string[] },
 ): boolean => {
-  const at = plain(folder)
+  const at = plain(folder).replace(/\/$/, '')
   const project = plain(cwd).replace(/\/$/, '')
   const parts = at.split('/')
   const holders = parts
     .map((_, end) => parts.slice(0, end + 1).join('/'))
     .filter((holder, end) => holder === at || end >= COMMON)
+    // One that holds this project too is named by every path in it.
+    .filter(holder => !project.startsWith(`${holder}/`))
 
   return (
     at === project ||

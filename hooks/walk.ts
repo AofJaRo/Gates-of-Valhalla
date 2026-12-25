@@ -352,7 +352,12 @@ const leapsOf = (walk: Walk, tracks: Track[], late: number, inAir: Leap | undefi
         (last.to > one.from && landingOf(last.lastOver, one.over).room < ON_TOES))
 
     return isOne
-      ? [...all.slice(0, -1), { ...last, lastOver: one.over, to: Math.max(last.to, one.to) }]
+      ? [...all.slice(0, -1), {
+            ...last,
+            lastOver: one.over,
+            from: Math.min(last.from, one.from),
+            to: Math.max(last.to, one.to),
+          }]
       : [...all, one]
   }, [])
 
@@ -387,7 +392,7 @@ export const settle = (
   const before = was?.map === land.name ? was.cats : undefined
   const isSeated = new Set(seats.flatMap(({ key, among = [] }) => [key, ...among]))
   const gone = Object.entries(before ?? {})
-    .filter(([key]) => !isSeated.has(key))
+    .filter(([key, { among = [] }]) => ![key, ...among].some(one => isSeated.has(one)))
     .map(([, stander]) => stander)
 
   // One that stood for others has not left when one of these takes its seat.
@@ -425,15 +430,21 @@ export const settle = (
       Math.min(LONGEST, Math.max(SHORTEST, lengthOf(way) / SPEED)),
     )
 
+    const spent = walk ? now - walk.startedAt : 0
+    const leap = walk?.leaps.find(({ from, to }) => from < spent && spent < to)
+
+    // Sent back before it set off, it has not been away.
+    if (!leap && lengthOf(way) < 1) {
+      return [key, cat]
+    }
+
     settingOut.push({
       key,
-      isOnItsWay: walk !== undefined && now > walk.startedAt,
+      // One in the air is, even where it turned this very moment.
+      isOnItsWay: walk !== undefined && (now > walk.startedAt || leap !== undefined),
       isFromElsewhere:
         last.at.place !== at.place || (last.cameAt !== undefined && last.cameAt > now),
     })
-
-    const spent = walk ? now - walk.startedAt : 0
-    const leap = walk?.leaps.find(({ from, to }) => from < spent && spent < to)
 
     return [
       key,

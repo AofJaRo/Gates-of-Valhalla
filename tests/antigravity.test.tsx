@@ -1,6 +1,8 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
-import { paintsAgainAt } from '../hooks/antigravity'
+import { eventOf, isSealed, paintsAgainAt } from '../hooks/antigravity'
+import { stateOf } from '../hooks/view'
+import { WORDS } from '../hooks/words'
 import { type Engine, mountCards } from './cards'
 
 const PANE = {
@@ -65,6 +67,7 @@ const agy = (
   })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
+  on('session.id', () => ({ value: 's1' }))
   on('session.cwd', () => ({ value: kept.cwd === undefined ? 'C:\\work\\app' : String(kept.cwd) }))
   on('env.get', (_, e) => ({ value: e.name === 'USERPROFILE' ? 'C:\\Users\\me' : undefined }))
   readings = 0
@@ -256,6 +259,78 @@ test('a new session keeps the last choice', async ($, on) => {
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const ui = await mountCards($, { ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /ปิดอยู่/ })).toBeDefined()
+  await ui.unmount()
+})
+
+/** What the engine does as the mod is loaded, for a test that starts a session. */
+const canStart = (on: On) => {
+  on('command.register', () => ({ value: { command: 'gates-of-valhalla' } }))
+  on('tool.register', () => ({ value: { tool: CALL.tool } }))
+  on('ui.close', () => ({ value: undefined }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+}
+
+/** A store the test can write to, as another chat does. */
+const sharedStore = (kept: Record<string, unknown>): typeof mock.store => on => {
+  on('store.get', (_, e) => ({ value: kept[e.key] }))
+  on('store.set', (_, e) => {
+    kept[e.key] = e.value
+
+    return { value: undefined }
+  })
+}
+
+test('a session under way keeps its own choice, whatever another chat chose since', async ($, on) => {
+  const kept: Record<string, unknown> = { isAntigravityOn: false }
+  agy(on, [], {}, sharedStore(kept))
+  canStart(on)
+  const start = { cwd: '/', surface: 'desktop', isInteractive: true } as const
+  await $.session.start(start)
+  kept.isAntigravityOn = true
+  await $.session.start(start)
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /ปิดอยู่/ })).toBeDefined()
+  await ui.unmount()
+  expect((await $.tool.call(CALL)).text).toMatch(/switched Antigravity off/)
+})
+
+test('switched off after a reload, a job of the copy before it stops', async ($, on) => {
+  const kept: Record<string, unknown> = {}
+  let release = () => {}
+  agy(on, [new Promise<void>(resolve => (release = resolve)), result({ status: 'SUCCESS', response: 'ok' })], {}, sharedStore(kept))
+  let isBack = false
+  const call = $.tool.call(CALL).finally(() => (isBack = true))
+  await clock.advance(3000)
+  // Another session's switch is no matter of this one's.
+  kept.switchedOff = { session: 's2', at: 2000 }
+  await clock.advance(3000)
+  expect(isBack).toBe(false)
+  kept.switchedOff = { session: 's1', at: 5000 }
+  await clock.advance(3000)
+  expect((await call).text).toMatch(/switched it off/)
+  release()
+})
+
+test('a cleared conversation leaves nothing of itself, but for a job still under way', async ($, on) => {
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  let calls = 0
+  agy(on, [result({ status: 'SUCCESS', response: 'ok' }), { then: (go: () => void) => ((calls += 1) > 1 ? void held.then(go) : go()) } as unknown as Promise<void>])
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.tool.call({ ...CALL, description: 'งานแรก' })
+  const call = $.tool.call({ ...CALL, tool_use_id: 'u9', description: 'งานสอง' })
+  await clock.settle()
+  const ui = await mountCards($, PANE)
+  const has = async (text: RegExp) => (await ui.find({ type: 'Text', text })) !== undefined
+  const end = (reason: string) => $.session.end({ reason, sessionId: 's1', resume: { id: 's1' } } as never)
+  await end('other')
+  expect([await has(/^งานแรก$/), await has(/^งานสอง$/), await has(/งีบอยู่/)]).toEqual([true, true, false])
+  await end('clear')
+  expect([await has(/^งานแรก$/), await has(/^งานสอง$/), await has(/งีบอยู่/)]).toEqual([false, true, true])
+  release()
+  await call
   await ui.unmount()
 })
 
@@ -1098,4 +1173,86 @@ test('a new session still knows of the refusal, but not of one that is over', as
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   expect(await ui.find({ type: 'Text', text: /^หมด$/ })).toBeUndefined()
   await ui.unmount()
+})
+
+test('what agy leaves out or tells as null is not taken for an answer or a count', async () => {
+  const said = (result: object) => eventOf(JSON.stringify({ event: 'result', result }))
+  expect(said({ status: 'SUCCESS' })).toEqual({ kind: 'result', isSuccess: false, text: '' })
+  expect(said({ status: 'SUCCESS', response: null, usage: null })).toEqual({ kind: 'result', isSuccess: false, text: '' })
+  expect(eventOf(JSON.stringify({ step_update: { step_type: 'agent_response', usage: null } }))).toBeUndefined()
+})
+
+test('a path that climbs out of the worktrees is sealed as what it leads to', async () => {
+  expect(isSealed('.claude/worktrees/one/src/a.ts')).toBe(false)
+  expect(isSealed('.claude/worktrees/one/.claude/settings.json')).toBe(true)
+  expect(isSealed('.claude/worktrees/../settings.json')).toBe(true)
+  expect(isSealed('C:\\p\\.claude\\worktrees\\x\\..\\..\\settings.json')).toBe(true)
+  expect(isSealed('src/./a/../.git/config')).toBe(true)
+  expect(isSealed('.claude/worktrees/x//../../settings.json')).toBe(true)
+  expect(isSealed('.claude/../src/a.ts')).toBe(false)
+})
+
+test('pictures saved by a job that failed are told of, and so is the first of two', async ($, on) => {
+  agy(on, [result({ status: 'ERROR', error: 'print timeout', conversation_id: 'c-1' })])
+  on('fs.list', () => ({
+    value: ['one.jpg', 'two.jpg'].map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })),
+  }))
+  let isFull = false
+  on('fs.copy', (_, e) => {
+    if (isFull && e.to.endsWith('two.jpg')) {
+      throw new Error('disk full')
+    }
+
+    return { value: undefined }
+  })
+  const paint = { ...CALL, tool: 'mcp__gates-of-valhalla__antigravity_image' as const }
+  const both = await $.tool.call(paint)
+  expect(both.text).toMatch(/print timeout[^]*Saved in the project: C:\/work\/app\/antigravity-images\/one\.jpg, C:\/work\/app\/antigravity-images\/two\.jpg/)
+  isFull = true
+  const first = await $.tool.call({ ...paint, tool_use_id: 'u2' })
+  expect(first.text).toMatch(/Saved in the project: C:\/work\/app\/antigravity-images\/one\.jpg\]/)
+})
+
+test('a picture lost on the way is told of, though the job did well', async ($, on) => {
+  agy(on, [result({ status: 'SUCCESS', response: 'painted', conversation_id: 'c-1' })])
+  on('fs.list', () => ({
+    value: ['one.jpg', 'two.jpg'].map(name => ({ name, kind: 'file' as const, size: 1, mtimeMs: 0, isLink: false })),
+  }))
+  on('fs.copy', (_, e) => {
+    if (e.to.endsWith('two.jpg')) {
+      throw new Error('disk full')
+    }
+
+    return { value: undefined }
+  })
+  const ran = await $.tool.call({ ...CALL, tool: 'mcp__gates-of-valhalla__antigravity_image' })
+  expect(ran.result).toMatch(/one\.jpg\][^]*could be saved: /)
+})
+
+test('a file name with signs of Markdown in it is shown as it is', async ($, on) => {
+  agy(on, [
+    stepOf(1, 'ACTIVE', 'write_file', 'app/__init__.py'),
+    stepOf(1, 'DONE', 'write_file', 'app/__init__.py'),
+    result({ status: 'SUCCESS', response: 'ok' }),
+  ])
+  await $.tool.call(CALL)
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  await ui.press({ key: 'read-agy-u1' })
+  expect(await ui.find({ type: 'Markdown', text: /\[\\_\\_init\\_\\_\.py\]/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a wait told in milliseconds is not taken for minutes', async () => {
+  expect(paintsAgainAt('Quota exhausted. It will reset after 500ms.', 1000)).toBeUndefined()
+  expect(paintsAgainAt('Quota exhausted. It will reset after 1h5m2s.', 0)).toBe(3_902_000)
+})
+
+test("the switch's row says ready only once agy has told, and used up at nothing left", async ($, on) => {
+  const says = (quota?: object, inquiry = 'none') =>
+    stateOf({ antigravity: { isOn: true, jobs: 0, quota, inquiry } } as never, WORDS.en)
+  expect(says(undefined, 'under way')).toBe('On')
+  expect(says(undefined, 'failed')).toBe('On')
+  expect(says({ fiveHour: 1, weekly: 1 })).toBe('Ready for work')
+  expect(says({ fiveHour: 0.05, weekly: 1 })).toBe('Quota running low')
+  expect(says({ fiveHour: 1, weekly: 0.001 })).toBe('Quota used up')
 })

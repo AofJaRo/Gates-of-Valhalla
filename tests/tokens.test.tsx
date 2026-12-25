@@ -46,7 +46,7 @@ const usage = (read: number, written: number) => ({
 const STEP = { turnId: 't', index: 0, model: 'm', messageCount: 1 }
 
 /** An engine whose one request says some words, waits, and then is counted. */
-const seat = (on: On) => {
+const seat = (on: On, agents: AgentInfo[] = [THOR]) => {
   const clock = mock.clock(on)
   mock.store(on)
   /** Each drawing asks once who is at work. */
@@ -54,7 +54,7 @@ const seat = (on: On) => {
   on('agent.list', () => {
     drawings += 1
 
-    return { value: [THOR] }
+    return { value: agents }
   })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
@@ -109,9 +109,54 @@ test('the counter runs while a cat works, and the round is summed up after', asy
   expect(await said(/^Claude ทั้งทีม 7\.5k โทเค็น$/)).toBeDefined()
 
   // The next round starts from nothing.
+  // On its own again, for the same message: the count goes on.
   await $.turn.start({ text: 'go', turnId: 'v' })
-  expect(await counted()).toEqual([])
+  expect(await counted()).toEqual(['5000 โทเค็น'])
   await ui.unmount()
+})
+
+test('the round adds up every turn since the message, a helper called on again included', async ($, on) => {
+  const { clock, release } = seat(on)
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  release()
+  const say = () => $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false } as never)
+  const work = async (turnId: string, agentId?: string) => {
+    const loop = { turnId, ...(agentId && { agentId }) }
+    await $.turn.start({ text: 'go', ...loop } as never)
+    for await (const _ of $.turn.step({ ...STEP, ...loop } as never) as never as AsyncIterable<unknown>);
+    await $.turn.complete({ text: '', answer: '', reason: 'answer', ...loop } as never)
+  }
+  const total = async (count: string) => {
+    const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+    const found = await ui.find({ type: 'Text', text: `Claude ทั้งทีม ${count} โทเค็น` })
+    await ui.unmount()
+
+    return found !== undefined
+  }
+  await say()
+  await work('t1')
+  await work('u1', 'a1')
+  expect(await total('5.0k')).toBe(true)
+  // Its report has the lead go on, and the lead calls on it again.
+  await work('t2')
+  expect(await total('7.5k')).toBe(true)
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: 'รอบนี้ใช้ 5.0k โทเค็น' })).toBeDefined()
+  await ui.unmount()
+  await work('u2', 'a1')
+  expect(await total('10.0k')).toBe(true)
+  // The next message is typed while a turn works: what that turn uses is not the new one's.
+  await clock.advance(1000)
+  await $.turn.start({ text: 'go', turnId: 't3' })
+  for await (const _ of $.turn.step({ ...STEP, turnId: 't3' } as never) as never as AsyncIterable<unknown>);
+  await clock.advance(1000)
+  await say()
+  await clock.advance(1000)
+  await $.turn.complete({ text: '', answer: '', reason: 'answer', turnId: 't3' } as never)
+  await work('t4')
+  const last = await mountCards($, { ...PANE, surface: 'desktop' })
+  expect(await last.find({ type: 'Text', text: 'รอบนี้ใช้ 2.5k โทเค็น' })).toBeDefined()
+  await last.unmount()
 })
 
 test('the counter waits while a cat is on its way, and goes on when it is there', async ($, on) => {
@@ -225,4 +270,141 @@ test('each cat is known by its name in every language, and by no other', async (
   for (const other of ['インストールして', 'the author of the method', 'เฮสเมส', 'เฮมิสเฟียร์', 'โทรศัพท์', '빅토르', '토르소', '토르티야']) {
     expect(noteOn(other)).toBeUndefined()
   }
+})
+
+test('what an agent used for an earlier message is not counted to this one', async ($, on) => {
+  seat(on, [{ ...THOR, status: 'failed', taskStatus: 'failed', usage: [usage(5000, 0)] } as never])
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false } as never)
+  await $.turn.start({ text: 'go', turnId: 't2' })
+  await $.turn.start({ text: 'go', turnId: 'u2', agentId: 'a1' } as never)
+  await $.turn.complete({ text: '', answer: '', reason: 'error', turnId: 'u2', agentId: 'a1' } as never)
+  await $.turn.complete({ text: '', answer: '', reason: 'answer', turnId: 't2' } as never)
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /5\.0k/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('a turn told over after the next has begun does not end that one', async ($, on) => {
+  seat(on)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.turn.start({ text: 'go', turnId: 't2' })
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  const isStopped = async () => (await ui.find({ type: 'Text', text: WORDS.th.poses.failed.doing })) !== undefined
+  await $.turn.complete({ text: '', answer: '', reason: 'aborted', turnId: 't1' } as never)
+  expect(await isStopped()).toBe(false)
+  await $.turn.complete({ text: '', answer: '', reason: 'aborted', turnId: 't2' } as never)
+  expect(await isStopped()).toBe(true)
+  // And one told over after the next has been answered, or told twice.
+  await $.turn.start({ text: 'go', turnId: 't3' })
+  await $.turn.complete({ text: '', answer: '', reason: 'answer', turnId: 't3' } as never)
+  await $.turn.complete({ text: '', answer: '', reason: 'aborted', turnId: 't2' } as never)
+  await $.turn.complete({ text: '', answer: '', reason: 'aborted', turnId: 't3' } as never)
+  expect(await isStopped()).toBe(false)
+  await ui.unmount()
+})
+
+test("a longer word that begins or ends as a cat's name calls on nobody", async () => {
+  for (const other of ['เพอร์ซีอุส', 'โอดิสซีอุส', 'เปกาซุส', '宙斯盾', 'バルカン半島', 'アポロジー', '托尔斯泰', '索尔仁尼琴', '토르크']) {
+    expect(noteOn(other)).toBeUndefined()
+  }
+
+  for (const cat of ['トール・ヘルメス', 'ให้ซุสทำ', 'ซีอุสช่วยที', 'มิเนอวาวางแผน', '宙斯来做', 'バルカンに頼む', 'アポロに描いて', '托尔来做', '토르에게']) {
+    expect(noteOn(cat)).toBeDefined()
+  }
+})
+
+test('the round keeps what an agent used that the engine has let go of', async ($, on) => {
+  const agents = [THOR]
+  const { release } = seat(on, agents)
+  release()
+  const work = async (turnId: string, agentId?: string) => {
+    const loop = { turnId, ...(agentId && { agentId }) }
+    await $.turn.start({ text: 'go', ...loop } as never)
+    for await (const _ of $.turn.step({ ...STEP, ...loop } as never) as never as AsyncIterable<unknown>);
+    await $.turn.complete({ text: '', answer: '', reason: 'answer', ...loop } as never)
+  }
+  await work('u1', 'a1')
+  await work('t1')
+  agents.pop()
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: 'Claude ทั้งทีม 5.0k โทเค็น' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('an agent that works on through a cleared conversation is counted when it ends', async ($, on) => {
+  const { clock, release } = seat(on)
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  release()
+  const step = async (turnId: string, agentId?: string) => {
+    const loop = { turnId, ...(agentId && { agentId }) }
+    await $.turn.start({ text: 'go', ...loop } as never)
+    for await (const _ of $.turn.step({ ...STEP, ...loop } as never) as never as AsyncIterable<unknown>);
+  }
+  const end = (turnId: string, agentId?: string) =>
+    $.turn.complete({ text: '', answer: '', reason: 'answer', turnId, ...(agentId && { agentId }) } as never)
+  await step('t0')
+  await end('t0')
+  await step('u1', 'a1')
+  await $.session.end({ reason: 'clear', sessionId: 's1', resume: { id: 's1' } } as never)
+  await clock.advance(1000)
+  await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false } as never)
+  await clock.advance(1000)
+  await step('t1')
+  await end('t1')
+  await end('u1', 'a1')
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: 'Claude ทั้งทีม 5.0k โทเค็น' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a request that broke off before the message is not of the next turn', async ($, on) => {
+  const clock = mock.clock(on)
+  mock.store(on)
+  on('agent.list', () => ({ value: [] }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  let cut = () => {}
+  const held = new Promise<void>(resolve => (cut = resolve))
+  on('turn.step', async function* (): AsyncGenerator<TurnStepChunk> {
+    yield { kind: 'text', index: 0, text: 'word'.repeat(2000) } as TurnStepChunk
+    await held
+    throw new Error('cut off')
+  } as never)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  const heard = (async () => {
+    for await (const _ of $.turn.step({ ...STEP, turnId: 't1' }));
+  })().catch(() => {})
+  await clock.advance(3000)
+  cut()
+  await heard
+  await $.prompt.submit({ text: 'go', origin: { kind: 'composer' }, wait: false } as never)
+  await clock.advance(1000)
+  await $.turn.complete({ text: '', answer: '', reason: 'error', turnId: 't1' } as never)
+  await $.turn.start({ text: 'go', turnId: 't2' })
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  const alts = (await ui.findAll({ type: 'Svg' })).map(one => String(one.props.alt))
+  expect(alts.filter(one => /[1-9]\d* โทเค็น/.test(one))).toEqual([])
+  await ui.unmount()
+})
+
+test('an agent of which only a tool is known shows the count of the engine', async ($, on) => {
+  const { clock } = seat(on, [{ ...THOR, usage: [usage(5000, 200)] } as never])
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  on('tool.call', { tool: 'Read' }, async () => {
+    await held
+
+    return { result: {} } as never
+  })
+  const call = $.tool.call({ tool: 'Read', tool_use_id: 'x1', file_path: '/a.ts', agentId: 'a1' } as never)
+  await clock.settle()
+  const ui = await mountCards($, { ...PANE, surface: 'desktop' })
+  const alts = (await ui.findAll({ type: 'Svg' })).map(one => String(one.props.alt))
+  expect(alts).toContain('5200 โทเค็น')
+  release()
+  await call
+  await ui.unmount()
 })

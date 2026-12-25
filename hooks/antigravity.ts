@@ -39,11 +39,29 @@ const SEALED = [
 const SEALED_NAMES = new Set(SEALED.map(name => name.toLowerCase()))
 
 /** Where Claude Code keeps its working copies of a project: each is a project itself. */
-const WORKTREE = /\.claude[\\/]worktrees[\\/][^\\/]+/gi
+const WORKTREE = /\.claude\/worktrees\/[^/]+/gi
+
+/** A path without its detours by `.` and `..`. */
+const straight = (path: string): string => {
+  const names: string[] = []
+
+  for (const name of path.split(/[\\/]/)) {
+    if (name === '..') {
+      names.pop()
+    } else if (name !== '.' && name !== '') {
+      names.push(name)
+    }
+  }
+
+  return names.join('/')
+}
 
 /** Whether a path is one of these or leads into one. Windows hears no case. */
 export const isSealed = (path: string): boolean =>
-  path.replace(WORKTREE, '').split(/[\\/]/).some(name => SEALED_NAMES.has(name.toLowerCase()))
+  straight(path)
+    .replace(WORKTREE, '')
+    .split('/')
+    .some(name => SEALED_NAMES.has(name.toLowerCase()))
 
 const SHARED =
   "It sees nothing of this conversation, so the prompt must carry the whole task. What it reads is sent to Google and counts against the person's Antigravity quota."
@@ -92,7 +110,7 @@ export const JOBS: Job[] = [
   jobOf({
     work: 'edit',
     name: 'antigravity_edit',
-    description: `Have Google Antigravity write or change files of the current project by itself. It cannot run commands or tests, nor write outside the project or to its settings (.git, .claude, CLAUDE.md and the like). Use it only when the person asks for Antigravity or Gemini to do the work itself, and not on files you are changing at the same time. ${SHARED} The answer lists the files it wrote: read each of them and run the checks before telling the person it is done.`,
+    description: `Have Google Antigravity write or change files of the current project by itself. It cannot run commands or tests, nor write outside the project or to its settings (.git, .claude, CLAUDE.md and the like); only settings new in a subfolder, and settings and links inside node_modules, .venv or __pycache__, are not blocked. The answer warns of such settings. Use it only when the person asks for Antigravity or Gemini to do the work itself, and not on files you are changing at the same time. ${SHARED} The answer lists the files it wrote: read each of them and run the checks before telling the person it is done.`,
     searchHint: 'Google Antigravity agy Gemini write edit code files',
     model: DEEP_MODEL,
     deny: [...SEALED.map(path => `write_file(${path})`), ...NEVER],
@@ -185,14 +203,14 @@ export const eventOf = (line: string): AgyEvent | undefined => {
       fields.result,
     )
     const said = status === 'SUCCESS' ? response : (error ?? status)
-    const text = typeof said === 'string' ? said.trim() : JSON.stringify(said ?? '')
+    const text = typeof said === 'string' ? said.trim() : said ? JSON.stringify(said) : ''
 
     // agy calls a run it could say nothing after, for a refused tool, a success.
     return {
       kind: 'result',
       isSuccess: status === 'SUCCESS' && text !== '',
       text,
-      ...(usage === undefined ? {} : { spent: spentIn(fieldsOf(usage)) }),
+      ...((usage ?? undefined) === undefined ? {} : { spent: spentIn(fieldsOf(usage)) }),
       ...(typeof conversation_id === 'string' && /^[\w-]+$/.test(conversation_id)
         ? { conversation: conversation_id }
         : {}),
@@ -201,7 +219,7 @@ export const eventOf = (line: string): AgyEvent | undefined => {
 
   const step = fieldsOf(fields.step_update)
 
-  if (step.step_type === 'agent_response' && step.usage !== undefined) {
+  if (step.step_type === 'agent_response' && (step.usage ?? undefined) !== undefined) {
     return { kind: 'spent', spent: spentIn(fieldsOf(step.usage)) }
   }
 
@@ -276,7 +294,7 @@ export const quotaOf = (text: string, readAt: number): Quota | undefined => {
  */
 export const paintsAgainAt = (text: string, now: number): number | undefined => {
   const [, hours = 0, minutes = 0, seconds = 0] =
-    /exhausted[\s\S]*?reset after (?:(\d+)h)?(?:(\d+)m)?(?:([\d.]+)s)?/i.exec(text) ?? []
+    /exhausted[\s\S]*?reset after (?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?/i.exec(text) ?? []
   const wait = (Number(hours) * 60 + Number(minutes)) * 60 + Number(seconds)
 
   return wait > 0 ? now + wait * 1000 : undefined

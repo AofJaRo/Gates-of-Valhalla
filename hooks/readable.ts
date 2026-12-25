@@ -9,7 +9,7 @@ const HALVED = /\p{Surrogate}/gu
 export const readable = <T>(value: T): T => {
   const clean = (one: unknown): unknown => {
     if (typeof one === 'string') {
-      return one.replace(COLORING, '').replace(FORBIDDEN, '').replace(HALVED, '')
+      return one.replace(COLORING, '').replace(/\r\n?/g, '\n').replace(FORBIDDEN, '').replace(HALVED, '')
     }
 
     if (Array.isArray(one)) {

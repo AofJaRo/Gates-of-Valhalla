@@ -2,7 +2,7 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import { mountCards } from './cards'
 
-import { activityOf, answerOf, folderOf, isBegunHere, runOf } from '../hooks/run'
+import { activityOf, answerOf, foldersOf, isBegunHere, runOf } from '../hooks/run'
 
 const PANE = {
   plugin: 'gates-of-valhalla',
@@ -32,12 +32,23 @@ const calls = (...tool_calls: { name: string; args: object }[]) => ({
 const said = (content: string) => ({ type: 'PLANNER_RESPONSE', content, input_tokens: 5, output_tokens: 1 })
 const back = (status = 'DONE') => ({ type: 'GENERIC', status, content: 'Created At: x' })
 
+/** Ends whatever waits by the clock, as when the mod is unloaded. */
+let isClockGone = false
+
 /** Stands for the disk agy works on: its locks, and what each run has written. */
 const disk = (on: On, hasAgy = true, pictures = ['cat.jpg'], paintedAt = '2026-12-21T13:09:00Z', isWindows = true) => {
   const runs = new Map<string, { isLive: boolean; text: string }>()
   /** By run: the folder agy's log says it works in. */
   const places = new Map<string, string>()
-  const clock = mock.clock(on)
+  isClockGone = false
+  const clock = mock.clock(((event: string, hook: (...all: unknown[]) => unknown) =>
+    on(event as never, ((...all: unknown[]) => {
+      if (event === 'clock.now' && isClockGone) {
+        throw new Error('gone')
+      }
+
+      return hook(...all)
+    }) as never)) as On)
   mock.store(on, {})
   on('agent.list', () => ({ value: [] }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
@@ -61,7 +72,7 @@ const disk = (on: On, hasAgy = true, pictures = ['cat.jpg'], paintedAt = '2026-1
       value: /presence$/.test(e.path ?? '')
         ? [...runs.keys()].map(id => entry(`${id}.lock`))
         : /log$/.test(e.path ?? '')
-          ? [...places.keys()].map(id => entry(`cli-${id}.log`))
+          ? [...places.keys()].map(id => ({ ...entry(`cli-${id}.log`), mtimeMs: clock.now() }))
           : pictures.map(name => ({ ...entry(name), mtimeMs: Date.parse(paintedAt) })),
     }
   })
@@ -295,11 +306,100 @@ test('a command long over accounts for no new run', async ($, on) => {
   await ui.unmount()
 })
 
-test('a log that names two folders tells nothing', async () => {
+test('a log tells the folders a run may work in', async () => {
   const line = (folder: string) => `workspaceDirs=[${folder}] appDataDir=y\n`
-  expect(folderOf(`${line('C:\\a')}${line('C:\\a')}run-1`, 'run-1')).toBe('C:\\a')
-  expect(folderOf(`${line('C:\\a')}${line('C:\\b')}run-1`, 'run-1')).toBeUndefined()
-  expect(folderOf(line('C:\\a'), 'run-1')).toBeUndefined()
+  expect(foldersOf(`${line('C:\\a')}${line('C:\\a')}run-1`, 'run-1')).toEqual(['C:\\a'])
+  expect(foldersOf(`${line('C:\\a')}${line('C:\\b')}run-1`, 'run-1')).toEqual(['C:\\a', 'C:\\b'])
+  expect(foldersOf(line('C:\\a'), 'run-1')).toEqual([])
+})
+
+test('of runs that share a log, those of other projects alone stay out', async ($, on) => {
+  const { runs, places, clock } = disk(on)
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  on('tool.call', async () => {
+    await held
+
+    return { result: {} }
+  })
+  const ui = await mountCards($, PANE)
+  const call = $.tool.call({ tool: 'Bash', command: 'npm test' })
+  await clock.advance(2000)
+  const both = (one: string, other: string) => `${one}] appDataDir=y\nworkspaceDirs=[${other}`
+
+  for (const [id, place] of [['theirs', both('D:\\one', 'D:\\two')], ['mixed', both('D:\\one', 'C:\\work\\app')]] as const) {
+    places.set(id, place)
+    runs.set(id, { isLive: true, text: rowsOf(asked(`task ${id}`)) })
+  }
+
+  await clock.advance(6000)
+  expect(await ui.find({ type: 'Text', text: /^task mixed$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^task theirs$/ })).toBeUndefined()
+  release()
+  await call
+  await ui.unmount()
+})
+
+test("a run begun while the office's own job is still nameless is looked for after its command", async ($, on) => {
+  const { runs, clock } = disk(on)
+  on('session.id', () => ({ value: 's1' }))
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  let endShell = () => {}
+  const shellHeld = new Promise<void>(resolve => (endShell = resolve))
+  on('process.spawn', async function* () {
+    await held
+    yield { stream: 'stdout' as const, text: `${JSON.stringify({ event: 'init', conversation_id: 'own' })}\n` }
+
+    return { value: { code: 0, signal: null } }
+  })
+  on('tool.call', { tool: 'Bash' }, async () => {
+    await shellHeld
+
+    return { result: {} }
+  })
+  const ui = await mountCards($, PANE)
+  const shell = $.tool.call({ tool: 'Bash', command: 'node paint.mjs' })
+  await clock.settle()
+  const job = $.tool.call({
+    tool: 'mcp__gates-of-valhalla__ask_antigravity', tool_use_id: 'u1', prompt: 'x', description: 'ถาม',
+  } as never)
+  await clock.advance(2000)
+  runs.set('new', { isLive: true, text: rowsOf(asked('task new')) })
+  endShell()
+  await shell
+  await clock.advance(6000)
+  expect(await ui.find({ type: 'Text', text: /^task new$/ })).toBeUndefined()
+  release()
+  await job
+  await clock.advance(6000)
+  expect(await ui.find({ type: 'Text', text: /^task new$/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a run seated by the copy before a reload is taken up when the turn ends', async ($, on) => {
+  const { runs, clock } = disk(on)
+  on('tool.call', () => ({ result: {} }))
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  const ui = await mountCards($, PANE)
+  await $.tool.call({ tool: 'Bash', command: 'node paint.mjs', run_in_background: true })
+  await clock.advance(2000)
+  runs.set('old', { isLive: true, text: rowsOf(asked('task one')) })
+  await clock.advance(6000)
+  expect(await ui.find({ type: 'Text', text: /^task one$/ })).toBeDefined()
+  isClockGone = true
+  await clock.advance(6000)
+  isClockGone = false
+  runs.set('old', { isLive: true, text: rowsOf(asked('task old')) })
+  await clock.advance(6000)
+  expect(await ui.find({ type: 'Text', text: /^task old$/ })).toBeUndefined()
+  await $.turn.complete({ turnId: 't1', text: '', answer: '', reason: 'answer' } as never)
+  await clock.advance(6000)
+  expect(await ui.find({ type: 'Text', text: /^task old$/ })).toBeDefined()
+  runs.set('old', { isLive: false, text: rowsOf(asked('task old'), said('เสร็จนะ')) })
+  await clock.advance(6000)
+  expect(await ui.find({ type: 'Button', key: 'read-agy-old' })).toBeDefined()
+  await ui.unmount()
 })
 
 test('a run is told by its folder: in the project, or named by a command', async () => {
@@ -397,6 +497,95 @@ test('a refusal to paint is learnt from a run in a script too', async ($, on) =>
   await ui.unmount()
 })
 
+test('a run that takes up an old conversation gets a cat, each time anew', async ($, on) => {
+  const { runs, places, clock } = disk(on)
+  await clock.advance(Date.parse('2026-12-21T13:00:00Z'))
+  const askedAt = (text: string, created_at: string) => ({ ...asked(text), created_at })
+  const first = [askedAt('task one', '2026-12-21T12:00:00Z'), said('one done')]
+  runs.set('old', { isLive: false, text: rowsOf(...first) })
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  on('tool.call', async () => {
+    await held
+
+    return { result: {} }
+  })
+  const ui = await mountCards($, PANE)
+  const call = $.tool.call({ tool: 'Bash', command: 'agy --continue -p two' })
+  await clock.advance(3000)
+  // Its log comes first, and the old answer is no answer to the new question.
+  places.set('old', 'C:\\work\\app')
+  runs.set('old', { isLive: true, text: rowsOf(...first) })
+  await clock.advance(3000)
+  expect(await ui.find({ type: 'Button', key: 'read-agy-old' })).toBeUndefined()
+  const second = [...first, askedAt('task two', '2026-12-21T13:00:05Z')]
+  runs.set('old', { isLive: true, text: rowsOf(...second) })
+  await clock.advance(3000)
+  expect(await ui.find({ type: 'Text', text: /^task two$/ })).toBeDefined()
+  runs.set('old', { isLive: false, text: rowsOf(...second, said('two done')) })
+  await clock.advance(6000)
+  await ui.press({ key: 'read-agy-old' })
+  expect(await ui.find({ type: 'Markdown', text: /two done/ })).toBeDefined()
+  release()
+  await call
+  await ui.unmount()
+})
+
+test('agy begun in the background just as the looking ends is still seen', { timeoutMs: 15_000 }, async ($, on) => {
+  const { runs, clock } = disk(on)
+  on('tool.call', () => ({ result: {} }))
+  const ui = await mountCards($, PANE)
+
+  for (const wait of [200, 1000, 1700, 2500, 3500]) {
+    await $.tool.call({ tool: 'Bash', command: 'ls', tool_use_id: `ls${wait}` })
+    await clock.advance(wait)
+    await $.tool.call({ tool: 'Bash', command: 'agy -p hi', run_in_background: true, tool_use_id: `bg${wait}` })
+    await clock.advance(200)
+    runs.set(`r${wait}`, { isLive: true, text: rowsOf(asked(`task ${wait}`)) })
+    await clock.advance(8000)
+    expect(await ui.find({ type: 'Text', text: `task ${wait}` })).toBeDefined()
+    runs.set(`r${wait}`, { isLive: false, text: rowsOf(asked(`task ${wait}`), said('ok')) })
+    // Till the background is given up on, and the looking with it.
+    await clock.advance(11 * 60_000)
+  }
+
+  await ui.unmount()
+})
+
+test("a command that takes up a conversation of the office's own gets a cat too", async ($, on) => {
+  const { runs, places, clock } = disk(on)
+  await clock.advance(Date.parse('2026-12-21T13:00:00Z'))
+  on('session.id', () => ({ value: 's1' }))
+  on('process.spawn', async function* () {
+    runs.set('own', { isLive: false, text: rowsOf(asked('ของตัวเอง'), said('ok')) })
+    places.set('own', 'C:\\work\\app')
+    yield { stream: 'stdout' as const, text: `${JSON.stringify({ event: 'init', conversation_id: 'own' })}\n${JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: 'ok' } })}\n` }
+
+    return { value: { code: 0, signal: null } }
+  })
+  let release = () => {}
+  const held = new Promise<void>(resolve => (release = resolve))
+  on('tool.call', { tool: 'Bash' }, async () => {
+    await held
+
+    return { result: {} }
+  })
+  const ui = await mountCards($, PANE)
+  const shell = $.tool.call({ tool: 'Bash', command: 'agy --continue -p more' })
+  await clock.advance(100)
+  await $.tool.call({ tool: 'mcp__gates-of-valhalla__ask_antigravity', tool_use_id: 'u1', prompt: 'x', description: 'ถาม' } as never)
+  await clock.advance(6000)
+  // The job itself has one cat, not two.
+  expect(await ui.find({ type: 'Button', key: 'read-agy-own' })).toBeUndefined()
+  places.set('own-again', 'C:\\work\\app')
+  runs.set('own', { isLive: true, text: rowsOf(asked('ของตัวเอง'), said('ok'), { ...asked('task more'), created_at: '2026-12-21T13:00:07Z' }) })
+  await clock.advance(5000)
+  expect(await ui.find({ type: 'Text', text: /^task more$/ })).toBeDefined()
+  release()
+  await shell
+  await ui.unmount()
+})
+
 test('without agy on the machine a command runs as ever', async ($, on) => {
   const { clock } = disk(on, false)
   on('tool.call', () => ({ result: 'ran' }))
@@ -438,4 +627,37 @@ test('what was asked is not cut mid-word', async () => {
   const long = 'สรุป README ของโปรเจกต์: อ่านไฟล์ README.md ในโฟลเดอร์นี้ แล้วสรุปเป็นภาษาไทย ไม่เกิน 6 ข้อสั้นๆ ห้ามแก้ไฟล์ใดๆ'
   expect(runOf(rowsOf(asked(long))).description).toBe(long)
   expect(runOf(rowsOf(asked('ก'.repeat(900)))).description).toMatch(/^ก{399}…$/)
+})
+
+test('a painter that could not even be sent off is a failed step', async () => {
+  const painter = calls({ name: 'invoke_subagent', args: { TypeName: 'image-generator', Role: 'painter' } })
+  const stateAfter = (status: string) => runOf(rowsOf(asked('paint'), painter, back(status))).steps[0]?.state
+  expect(stateAfter('ERROR')).toBe('failed')
+  expect(stateAfter('DONE')).toBe('running')
+})
+
+test('a folder in brackets is told from a drive as Bash writes it', async () => {
+  const here = { cwd: 'C:\\Program Files (x86)', home: 'C:\\Users\\me', commands: [] as string[] }
+  expect(isBegunHere('C:\\Program Files (x86)\\a\\app', here)).toBe(true)
+  expect(isBegunHere('C:\\x\\y\\z\\w\\app', { ...here, commands: ['cd "/c/x/y/z/w/app" && run'] })).toBe(true)
+  expect(isBegunHere('C:\\work\\app\\', { ...here, commands: ['cd C:\\work\\app'] })).toBe(true)
+})
+
+test("a neighbour project's run is not claimed by a path within this one", async () => {
+  const here = (folder: string, command: string) =>
+    isBegunHere(folder, { cwd: 'C:\\Users\\me\\Documents\\Work\\a', home: 'C:\\Users\\me', commands: [command] })
+  expect(here('C:\\Users\\me\\Documents\\Work\\b', 'node C:/Users/me/Documents/Work/a/x.mjs')).toBe(false)
+  expect(here('C:\\Users\\me\\Documents\\Work\\b', 'node C:/Users/me/Documents/Work/b/x.mjs')).toBe(true)
+  expect(here('C:\\Users\\me\\Documents\\Work\\a\\deep', 'node x.mjs')).toBe(true)
+})
+
+test('two painters at once each end their own step, and one of an earlier run is known', async () => {
+  const paint = { name: 'invoke_subagent', args: { TypeName: 'image-generator', Role: 'painter' } }
+  const word = { type: 'SYSTEM_MESSAGE', content: 'done' }
+  const two = [asked('paint'), calls(paint, paint), back(), back(), word]
+  expect(runOf(rowsOf(...two)).steps.map(({ state }) => state)).toEqual(['ok', 'running'])
+  expect(runOf(rowsOf(...two, word)).steps.map(({ state }) => state)).toEqual(['ok', 'ok'])
+  const again = runOf(rowsOf(...two, word, said('ok'), asked('once more'), calls({ name: 'send_message', args: {} })))
+  expect(again.work).toBe('image')
+  expect(again.steps).toHaveLength(1)
 })

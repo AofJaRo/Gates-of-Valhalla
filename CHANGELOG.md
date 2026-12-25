@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.20.4 - 2026-12-25
+
+### Fixed
+
+- **Tokens:** a cat's count and the team's total now add up everything since your latest message. A message you send while Claude is still working starts its own count, a cat called on again goes on from its earlier count, and cats that Claude Code no longer lists stay in the total.
+- **Cats:** "and N more" is now a button that shows the hidden cards one after another. A question to you is shown before anything else a cat is doing, also while it walks. A cat no longer waits in mid-air, and a turn that ends late no longer stops the next one.
+- **`agy` started from a command:** its cat now also comes for `agy --continue`, for runs in the background and after a reload. Pictures painted side by side each end their own step, and a run in a neighbouring project is no longer taken for one of yours.
+- **Antigravity jobs:** switching it off or pressing Esc before a job has started now stops it. If a job fails, you are still told of the pictures it had saved.
+- **`/clear`:** agents that work on in the background keep their steps and tokens.
+- Links to files with `&` in their name open, and names with Markdown signs are shown as they are.
+- Long sessions use less memory.
+
+### Changed
+
+- The row of Antigravity's switch says it is ready only once `agy` has answered.
+- Cats' names are no longer recognised inside longer words, such as เพอร์ซีอุส.
+- The README is more exact about links, kept data, runs that Claude starts and how tokens are counted.
+
 ## 1.20.3 - 2026-12-24
 
 ### Fixed

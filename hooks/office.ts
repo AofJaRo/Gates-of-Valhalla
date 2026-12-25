@@ -83,6 +83,13 @@ export const plus = (a: Spent, b: Spent): Spent => ({
   reread: a.reread + b.reread,
 })
 
+/** Never below nothing: a guess may have stood higher than the count after it. */
+const minus = (a: Spent, b: Spent): Spent => ({
+  read: Math.max(0, a.read - b.read),
+  written: Math.max(0, a.written - b.written),
+  reread: Math.max(0, a.reread - b.reread),
+})
+
 /** The one number to go by; what is read again would drown the rest of it. */
 export const totalOf = ({ read, written }: Spent): number => read + written
 
@@ -117,11 +124,13 @@ export const guessOf = (text: string): number => {
   return (text.length - others) / 2 + others
 }
 
-/** Sets what a loop's turn has used so far. */
+/** Sets what a loop has used so far: see `Log.spent`. */
 export const spend = (all: Activities, loop: string, spent: Spent): Activities => {
   const now = all[loop]
+  // Nothing told is not the same as nothing used.
+  const isUntold = now?.spent === undefined && totalOf(spent) + spent.reread === 0
 
-  return now === undefined
+  return now === undefined || isUntold
     ? all
     : {
         ...all,
@@ -144,13 +153,42 @@ export const startTurn = (
   all: Activities,
   loop: string,
   now: number,
-  /** Skills the person called by name, before the turn began. */
-  skills: string[] = [],
-): Activities =>
-  skills.reduce(
+  {
+    skills = [],
+    since = Infinity,
+  }: {
+    /** Those the person called by name, before the turn began. */
+    skills?: string[]
+    /** When the person last wrote: what a turn that ended since used goes on counting, less its `before`. */
+    since?: number
+  } = {},
+): Activities => {
+  const was = all[loop]
+  const spent =
+    was?.phase === 'done' && was.endedAt >= since && was.spent
+      ? minus(was.spent, was.before ?? NOTHING)
+      : undefined
+  const soFar = spent && { spent, countedFrom: totalOf(spent) }
+
+  return skills.reduce(
     (rest, name) => addSkill(rest, loop, name),
-    { ...all, [loop]: { phase: 'working' as const, ...freshLog(now) } },
+    { ...all, [loop]: { phase: 'working' as const, ...freshLog(now), ...soFar } },
   )
+}
+
+/**
+ * The person writes while a turn of Claude's works: what it used until now was
+ * for the message before, and the next turn is not to count it. `counted` is
+ * its count without the guess at the request under way, which the log may hold.
+ */
+export const markAsked = (all: Activities, counted?: Spent): Activities => {
+  const lead = all[MAIN]
+  const before = counted ?? lead?.spent
+
+  return lead?.phase === 'working' && before
+    ? { ...all, [MAIN]: { ...lead, before } }
+    : all
+}
 
 /** Notes a skill no tool call told of; one already on the desk stays as it is. */
 export const addSkill = (
@@ -171,7 +209,12 @@ export const endTurn = (
   loop: string,
   end: { isAnswered: boolean; now: number },
 ): Activities => {
-  const log = all[loop] ?? freshLog(end.now)
+  const log = all[loop]
+
+  // The end of a turn from before a `/clear`, or from before the mod was there.
+  if (log === undefined) {
+    return all
+  }
 
   return {
     ...all,
@@ -187,6 +230,14 @@ export const endTurn = (
   }
 }
 
+/** The steps to keep: of many, all still running and the last of the others. */
+const latest = (steps: Step[]): Step[] => {
+  const over = steps.filter(({ state }) => state !== 'running')
+  const gone = new Set(over.slice(0, Math.max(0, steps.length - KEPT_STEPS)))
+
+  return steps.filter(one => !gone.has(one))
+}
+
 export const startTool = (
   all: Activities,
   loop: string,
@@ -194,7 +245,13 @@ export const startTool = (
   now: number,
 ): Activities => {
   const was = all[loop]
-  const log = was?.phase === 'working' ? was : freshLog(now)
+
+  // One that comes after the end has nobody to tell of an end again.
+  if (was?.phase === 'done') {
+    return all
+  }
+
+  const log: Log = was ?? { ...freshLog(now), isLoose: true }
   const next: Step = { ...step, state: 'running' }
   const kind = poseOfStep(next)
 
@@ -203,7 +260,7 @@ export const startTool = (
     [loop]: {
       ...log,
       phase: 'working',
-      steps: [...log.steps, next].slice(-KEPT_STEPS),
+      steps: latest([...log.steps, next]),
       counts: { ...log.counts, [kind]: (log.counts[kind] ?? 0) + 1 },
       gears: countIn(log.gears, step.gear),
     },
@@ -227,6 +284,10 @@ export const endTool = (
     one.id === id ? { ...one, state: isOk ? ('ok' as const) : ('failed' as const) } : one,
   )
 
+  if (now.isLoose && steps.every(({ state }) => state !== 'running')) {
+    return Object.fromEntries(Object.entries(all).filter(([one]) => one !== loop))
+  }
+
   return { ...all, [loop]: { ...now, steps } }
 }
 
@@ -235,19 +296,37 @@ export const endGuests = (
   all: Activities,
   guests: Guest[],
   now: number,
-  host?: string,
+  host: string,
 ): Activities =>
   guests
     .filter(one => one.run === undefined)
-    .filter(one => host === undefined || one.host === host)
+    .filter(one => one.host === host)
     .filter(one => all[one.id]?.phase === 'working')
     .reduce((rest, one) => endTurn(rest, one.id, { isAnswered: false, now }), all)
 
-/** What the character is seen doing: the latest step still running. */
-const stepInHand = (activity?: Activity): Step | undefined =>
-  activity?.phase === 'working'
-    ? activity.steps.findLast(one => one.state === 'running')
-    : undefined
+/**
+ * What the character is seen doing: the latest step still running, but for one
+ * that waits for the person, which goes before all others.
+ */
+const stepInHand = (activity?: Activity): Step | undefined => {
+  const running =
+    activity?.phase === 'working'
+      ? activity.steps.filter(({ state }) => state === 'running')
+      : []
+
+  return running.findLast(one => needsLook(poseOfStep(one))) ?? running.at(-1)
+}
+
+/** Whether a tool call that loads this skill is under way, in whichever loop. */
+export const isLoading = (all: Activities, skill: string): boolean =>
+  Object.values(all).some(
+    one =>
+      one.phase === 'working' &&
+      one.steps.some(
+        ({ state, gear }) =>
+          state === 'running' && gear?.kind === 'skill' && gear.name === skill,
+      ),
+  )
 
 export const gearInHand = (activity?: Activity): Gear | undefined =>
   stepInHand(activity)?.gear
@@ -320,6 +399,11 @@ export const poseOf = (activity?: Activity, status?: AgentStatus): Pose => {
 
   if (activity.phase === 'done') {
     return activity.isAnswered ? 'done' : 'failed'
+  }
+
+  // Its end may go untold: a teammate in a terminal of its own sends none.
+  if (status === 'completed' || status === 'idle') {
+    return STATUS_POSES[status]
   }
 
   const step = stepInHand(activity)
